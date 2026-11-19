@@ -158,7 +158,12 @@ object CityFiles {
     private fun DataInputStream.attachment(city: City, roads: RoadGraph): Place {
         val nameBytes = ByteArray(count(MAX_NAME_BYTES))
         readFully(nameBytes)
-        val name = nameBytes.decodeToString(throwOnInvalidSequence = true)
+        val name = if (nameBytes.all { it >= 0 }) {
+            // Every ASCII byte sequence is valid UTF-8; the strict decoder is slow on ART for short names.
+            String(nameBytes, Charsets.US_ASCII)
+        } else {
+            nameBytes.decodeToString(throwOnInvalidSequence = true)
+        }
         val point = PointE6(readInt(), readInt())
         val node = readInt()
         validateAttachment(city, roads, name, point, node)
