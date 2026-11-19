@@ -111,3 +111,72 @@ $env:MEETPOINT_CALIBRATION_ASSETS = (Resolve-Path -LiteralPath 'app\src\main\ass
 .\gradlew.bat :pipeline:test --tests '*JabodetabekCalibrationTest' --rerun
 Select-String -Path 'pipeline\build\test-results\test\TEST-*JabodetabekCalibrationTest.xml' -Pattern 'CALIBRATION [0-9]+'
 ```
+
+## Fair venue search
+
+Each meetup uses one city's data, either Jabodetabek or Bandung. Its origins and
+venues snap to that city's graph. The road search supports car and motorbike per
+friend. Transit search will use the transit graph once it is available.
+
+Run one Dijkstra search per friend through a shared min-heap ordered by cost,
+friend index, and node. A venue's longest trip becomes final when the last friend
+settles its snapped node. Finish the whole cost bucket, then sort its newly
+eligible venues by total trip cost and stable venue ID. Accept each candidate if
+its venue coordinates are at least 300 m from every venue already chosen. Stop
+after accepting the fifth venue from a complete bucket, or when the heap is empty.
+
+The engine counts each permitted directed edge evaluated for one friend. A stale
+heap entry contributes zero. The last bucket counts its permitted evaluations,
+including edges that lead beyond that bucket. Time weights are estimated seconds.
+The distance check uses metres and keeps the selected mode's access restrictions.
+
+With `k` friends and `N` road nodes, the label arrays use `O(kN)` space. The
+venue index uses `O(N + V)` for `V` venues. For `R` evaluated edges, `Q` inserted
+heap entries, and a maximum heap size of `H`, the search spends
+`O(kN + V + R + Q log(H + 1))` time before sorting completed venue buckets.
+Spacing adds at most five great-circle comparisons per candidate.
+
+### Jakarta reference check
+
+The reel identifies Halim by name. Use the Halim passenger terminal as the proxy
+and the mapped main car park as the car departure. The fixture uses the pinned
+Jabodetabek asset and four car trips in distance mode. [Reel caption](https://imginn.com/p/DflXKs1nIwS/)
+
+| Fixture | OSM feature | Coordinates | Snapped road node |
+| --- | --- | --- | ---: |
+| Kota Tua | [Taman Fatahillah, way 368542626](https://www.openstreetmap.org/way/368542626) | -6.134681, 106.813234 | 786967 |
+| Museum MACAN | [Way 510896714](https://www.openstreetmap.org/way/510896714) | -6.191158, 106.767668 | 543091 |
+| Lebak Bulus | [Stop node 4275411666](https://www.openstreetmap.org/node/4275411666) | -6.289383, 106.774015 | 551647 |
+| Halim passenger car departure | [Main car park, way 28163632](https://www.openstreetmap.org/way/28163632) | -6.264536, 106.885508 | 324827 |
+| Halim curbside comparison | [Departure terminal, node 10965050356](https://www.openstreetmap.org/node/10965050356) | -6.265133, 106.885904 | 324823 |
+| Plaza Semanggi | [Way 119742886](https://www.openstreetmap.org/way/119742886) | -6.219811, 106.814487 | 778133 |
+
+The winner is A&W, 69 m from Plaza Semanggi. The four trips are 11,915 m,
+8,651 m, 11,370 m, and 11,770 m. The longest trip is **11,915 m** and the search
+evaluates **462,084** permitted edges. This is within the original 2 km and
+8–12 km fixture limits. Starting at the departure curb produces the same winner
+with a **12,063 m** longest trip. The extra 293 m on the Halim leg is the
+one-way departure loop before the main parking exit.
+
+### Android road-search baseline
+
+The API 36 x86-64 Pixel_7 emulator ran with a temporary 3,072 MB RAM override.
+Android reported 3,047,928 kB of guest RAM and a 192 MB managed heap growth
+limit. The APK contains 72,015,195 uncompressed bytes of Jabodetabek assets.
+
+The instrumentation starts with an unloaded city and measures asset decoding
+and the first four-friend time search separately using elapsed realtime. The
+search uses two car and two motorbike origins. Incremental engine memory is the
+sampled peak managed heap above the pre-load baseline plus the largest observed
+native heap increase at the phase boundaries. Sampling runs every 5 ms.
+
+| Measurement | First run | Optimized search, run 1 | Optimized search, run 2 | Budget |
+| --- | ---: | ---: | ---: | ---: |
+| City load | 5,737 ms | 5,365 ms | 4,667 ms | ≤2,000 ms |
+| Four-friend search | 1,298 ms | 793 ms | 714 ms | ≤1,000 ms |
+| Incremental engine memory | 123.4 MB | 114.9 MB | 117.4 MB | ≤150 MB |
+
+All three runs returned five venues and evaluated 465,132 permitted edges.
+The optimized-search runs spent 445–464 ms reading the APK assets. The rest
+of the load time went to decoding, validation, allocation, and setup. City load
+remains above budget. The launcher passed the separate activity start check.
