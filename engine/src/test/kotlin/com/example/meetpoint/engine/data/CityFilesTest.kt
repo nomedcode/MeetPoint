@@ -77,6 +77,25 @@ class CityFilesTest {
     }
 
     @Test
+    fun roundTripsRoadArraysSpanningSeveralReadChunks() {
+        val decoded = read(write(largeData))
+        val expected = largeData.roads
+        for ((original, copy) in roadArrays(expected).zip(roadArrays(decoded.roads))) {
+            assertContentEquals(original, copy)
+        }
+        assertEquals(largeData.venues, decoded.venues)
+    }
+
+    @Test
+    fun rejectsRoadFileTruncatedInsideAReadChunk() {
+        val files = write(largeData)
+        val roads = files.getValue("roads.bin")
+        // Header and three counts, then 20,000 whole latitudes and half of the next one.
+        val short = roads.copyOf(36 + 20_000 * Int.SIZE_BYTES + 2)
+        assertFailsWith<java.io.EOFException> { read(files + ("roads.bin" to short)) }
+    }
+
+    @Test
     fun rejectsPartsMixedAcrossGenerations() {
         val files = write(data)
         val other = write(data.copy(venues = data.venues.map { it.copy(name = "Different venue") }))
@@ -103,6 +122,33 @@ class CityFilesTest {
         assertTrue(City.JABODETABEK.contains(PointE6(-6_820_000, 106_400_000)))
         assertTrue(City.JABODETABEK.contains(PointE6(-5_900_000, 107_250_000)))
         assertFalse(City.JABODETABEK.contains(PointE6(-5_899_999, 107_250_000)))
+    }
+
+    // A one-way chain longer than the reader's 16,384-int chunk, with distinct values in every array.
+    private val largeData = run {
+        val nodes = 40_000
+        val edges = nodes - 1
+        val chain = RoadGraph(
+            latitudes = IntArray(nodes) { -6_200_000 - it },
+            longitudes = IntArray(nodes) { 106_800_000 + it },
+            offsets = IntArray(nodes + 1) { minOf(it, edges) },
+            targets = IntArray(edges) { it + 1 },
+            metres = IntArray(edges) { 10 + it },
+            carSeconds = IntArray(edges) { 1 + it },
+            motorbikeSeconds = IntArray(edges) { if (it % 7 == 0) RoadGraph.BLOCKED else 2 + it },
+            walkSeconds = IntArray(edges) { 3 + it },
+            geometryOffsets = IntArray(edges + 1) { it },
+            geometryLatitudes = IntArray(edges) { -6_200_000 - it },
+            geometryLongitudes = IntArray(edges) { 106_800_001 + it },
+        )
+        CityData(City.JABODETABEK, chain, listOf(Venue(7, "Ujung", VenueCategory.CAFE, first, edges)), emptyList())
+    }
+
+    private fun roadArrays(roads: RoadGraph): List<IntArray> = with(roads) {
+        listOf(
+            latitudes, longitudes, offsets, targets, metres, carSeconds, motorbikeSeconds, walkSeconds,
+            geometryOffsets, geometryLatitudes, geometryLongitudes,
+        )
     }
 
     private fun write(cityData: CityData): Map<String, ByteArray> {
