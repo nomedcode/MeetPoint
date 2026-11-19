@@ -76,16 +76,22 @@ fewer qualify. Compare travel times at engine precision before rounding for disp
 
 ## 4. Android flow and visualization
 
-The organizer starts on Home, adds friends by searching places, tapping the map or using current
-location, and supplies each friend's name and travel mode. The Friends list shows the entered
-friends and provides the WhatsApp invite action. Results show venue cards, estimated ETAs for
-each friend, a map, and a Directions action that opens a Google Maps URL for the selected venue.
-The organizer can also share a result with the group. Use **estimated** on every ETA since the
-calculation uses modeled road speeds and transit waits.
+The organizer starts on Home and opens **Add a Friend**. Place the map above the form. The form
+collects the friend's name and shows the selected starting point. Searching places, tapping the map
+and using current location all update that same point. The organizer then chooses the friend's
+travel mode and adds them to the Friends list. At M3 the list also offers **Invite via WhatsApp**.
 
-The Result screen's Visualize toggle replays the actual search in about three seconds. Use one
-color per friend, pulse the winning venue when all waves arrive, and show road checks for **all at
-once vs one by one**. At M2, test a `LineLayer` filter driven by `Style.setGlobalStateProperty` and
+**Compare Venues** shows a map with ranked venue pins above the venue cards. Lead each card with the
+longest estimated trip, then show the venue name and each friend's ETA. Label the times as estimated
+and display the cards in the engine's order, including its total-time tie-break. Tapping a card or
+pin selects the same venue. **Directions** opens its Google Maps URL. Keep the cards and ETAs usable
+when map tiles are unavailable. At M3, **Share result** shares the selected venue with the group.
+Use the map and panel structure as a layout reference for the Material 3 screens.
+[Wannathis Taxi App UI Kit preview](https://taxi-kit.wannathis.one/preview)
+
+At M2, the **Visualize** toggle on Compare Venues replays the actual search in about three seconds.
+Use one color per friend, pulse the winning venue when all waves arrive, and show road checks for
+**all at once vs one by one**. Test a `LineLayer` filter driven by `Style.setGlobalStateProperty` and
 the edge's time value. If that approach is unsupported or too slow, reveal about 30 time buckets
 in order. Use the same inputs and road-counting rule for both comparison runs.
 
