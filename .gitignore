@@ -1,0 +1,10 @@
+/.gradle/
+/.kotlin/
+/.idea/
+/.superpowers/sdd/
+/data/raw/
+local.properties
+build/
+*.iml
+*.jks
+*.keystore
