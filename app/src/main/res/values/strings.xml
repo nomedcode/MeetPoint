@@ -1,4 +1,60 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">MeetPoint</string>
+    <string name="city_bandung" translatable="false">Bandung</string>
+    <string name="city_jabodetabek" translatable="false">Jabodetabek</string>
+    <string name="choose_area">Choose a meetup area</string>
+    <string name="friends_title">Friends</string>
+    <string name="friends_empty">Add at least two friends to compare venues.</string>
+    <string name="friend_details">%1$s · %2$s</string>
+    <string name="add_friend">Add a friend</string>
+    <string name="remove_friend">Remove %1$s</string>
+    <string name="friend_name">Friend’s name</string>
+    <string name="search_places">Search places</string>
+    <string name="search">Search</string>
+    <string name="current_location">Use current location</string>
+    <string name="map_pick_hint">Tap the map to set a starting point.</string>
+    <string name="pick_start">Starting point</string>
+    <string name="coordinates">%1$.5f / %2$.5f</string>
+    <string name="travel_mode">Travel mode</string>
+    <string name="mode_car">Car</string>
+    <string name="mode_motorbike">Motorbike</string>
+    <string name="save_friend">Save friend</string>
+    <string name="change_area">Change area</string>
+    <string name="back">Back</string>
+    <string name="compare_venues">Compare venues</string>
+    <string name="venue_category">Venue category</string>
+    <string name="all_categories">All categories</string>
+    <string name="category_mall">Mall</string>
+    <string name="category_cafe">Café</string>
+    <string name="category_restaurant">Restaurant</string>
+    <string name="category_fast_food">Fast food</string>
+    <string name="category_food_court">Food court</string>
+    <string name="category_bar">Bar</string>
+    <string name="category_pub">Pub</string>
+    <string name="longest_estimated_trip">Longest estimated trip: %1$d min</string>
+    <string name="friend_estimated_trip">%1$s: %2$d min estimated</string>
+    <string name="long_trip_warning">At least one trip is estimated to take over two hours.</string>
+    <string name="directions">Directions</string>
+    <string name="directions_unavailable">Directions could not be opened.</string>
+    <string name="map_unavailable">Map unavailable</string>
+    <string name="map_loading">Loading map</string>
+    <string name="map_attribution" translatable="false">OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors</string>
+    <string name="lookup_in_progress">Finding places</string>
+    <string name="locating">Getting your location</string>
+    <string name="saving_friend">Finding a nearby road</string>
+    <string name="ranking_venues">Comparing venues</string>
+    <string name="location_denied">Location permission was denied. Search for a place or tap the map.</string>
+    <string name="location_unavailable">Current location is unavailable. Search for a place or tap the map.</string>
+    <string name="outside_area">Choose a starting point inside %1$s.</string>
+    <string name="geocoder_unavailable">Online address search is unavailable. Try a local place name or tap the map.</string>
+    <string name="place_not_found">No matching places. Try another search or tap the map.</string>
+    <string name="name_required">Enter a name.</string>
+    <string name="start_required">Choose a starting point.</string>
+    <string name="no_road">No suitable road was found for this starting point and travel mode.</string>
+    <string name="load_failed">Meetup data could not be loaded. Try again.</string>
+    <string name="no_category_results">No reachable venues match this category.</string>
+    <string name="no_reachable_venue">No venue is reachable by everyone. Edit starting points or travel modes.</string>
+    <string name="edit_friends">Edit friends</string>
+    <string name="try_again">Try again</string>
 </resources>

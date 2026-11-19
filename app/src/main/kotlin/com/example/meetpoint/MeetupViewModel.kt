@@ -1,0 +1,293 @@
+package com.example.meetpoint
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.meetpoint.engine.data.City
+import com.example.meetpoint.engine.data.PointE6
+import com.example.meetpoint.engine.data.VenueCategory
+import com.example.meetpoint.engine.search.Origin
+import com.example.meetpoint.engine.search.RankedVenue
+import com.example.meetpoint.engine.search.SearchResult
+import com.example.meetpoint.engine.search.TravelMode
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+internal data class StartPoint(val label: String?, val point: PointE6)
+internal data class MeetupFriend(val name: String, val start: StartPoint, val origin: Origin)
+internal data class PlaceLookup(val options: List<StartPoint>, val notice: MeetupNotice? = null)
+
+internal interface MeetupDataSource {
+    suspend fun lookup(city: City, query: String): PlaceLookup
+    suspend fun currentLocation(): PointE6?
+    suspend fun snap(city: City, point: PointE6, mode: TravelMode): Origin?
+    suspend fun rank(city: City, friends: List<Origin>, categories: Set<VenueCategory>): SearchResult
+}
+
+internal enum class MeetupNotice {
+    LOCATION_DENIED, LOCATION_UNAVAILABLE, OUTSIDE_AREA, GEOCODER_UNAVAILABLE, PLACE_NOT_FOUND,
+    NAME_REQUIRED, START_REQUIRED, NO_ROAD, LOAD_FAILED, NO_CATEGORY_RESULTS, NO_REACHABLE_VENUE,
+}
+
+internal enum class DraftOperation { SEARCH, LOCATION, SNAP }
+
+internal sealed interface MeetupState {
+    data object Home : MeetupState
+
+    data class Draft(
+        val city: City,
+        val editIndex: Int? = null,
+        val name: String = "",
+        val mode: TravelMode = TravelMode.CAR,
+        val query: String = "",
+        val options: List<StartPoint> = emptyList(),
+        val start: StartPoint? = null,
+        val operation: DraftOperation? = null,
+        val notice: MeetupNotice? = null,
+    ) : MeetupState {
+        val busy: Boolean get() = operation != null
+    }
+
+    data class Friends(val city: City, val friends: List<MeetupFriend>) : MeetupState
+
+    data class Results(
+        val city: City,
+        val friends: List<MeetupFriend>,
+        val category: VenueCategory? = null,
+        val venues: List<RankedVenue> = emptyList(),
+        val selectedId: Long? = null,
+        val busy: Boolean = true,
+        val notice: MeetupNotice? = null,
+    ) : MeetupState
+}
+
+internal val RankedVenue.hasLongTrip get() = longestTrip > 7_200
+
+internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel() {
+    private val current = MutableStateFlow<MeetupState>(MeetupState.Home)
+    val state = current.asStateFlow()
+
+    private var area: City? = null
+    private var friends = emptyList<MeetupFriend>()
+    private var request: Job? = null
+    private var requestId = 0L
+
+    fun selectArea(city: City) {
+        invalidateRequest()
+        if (city != area) {
+            area = city
+            friends = emptyList()
+        }
+        current.value = MeetupState.Friends(city, friends)
+    }
+
+    fun openAddFriend() {
+        val list = current.value as? MeetupState.Friends ?: return
+        current.value = MeetupState.Draft(list.city)
+    }
+
+    fun editFriend(index: Int) {
+        val list = current.value as? MeetupState.Friends ?: return
+        val friend = list.friends.getOrNull(index) ?: return
+        current.value = MeetupState.Draft(
+            list.city,
+            editIndex = index,
+            name = friend.name,
+            mode = friend.origin.mode,
+            start = friend.start,
+        )
+    }
+
+    fun removeFriend(index: Int) {
+        val list = current.value as? MeetupState.Friends ?: return
+        friends = list.friends.filterIndexed { position, _ -> position != index }
+        current.value = list.copy(friends = friends)
+    }
+
+    fun back() {
+        invalidateRequest()
+        current.value = when (val screen = current.value) {
+            MeetupState.Home, is MeetupState.Friends -> MeetupState.Home
+            is MeetupState.Draft -> MeetupState.Friends(screen.city, friends)
+            is MeetupState.Results -> MeetupState.Friends(screen.city, friends)
+        }
+    }
+
+    fun setName(name: String) = editDraft { it.copy(name = name, notice = null) }
+
+    fun setMode(mode: TravelMode) = editDraft { it.copy(mode = mode, notice = null) }
+
+    fun setQuery(query: String) = editDraft {
+        if (it.operation == DraftOperation.SEARCH) invalidateRequest()
+        it.copy(
+            query = query,
+            options = emptyList(),
+            operation = it.operation.takeUnless { work -> work == DraftOperation.SEARCH },
+            notice = null,
+        )
+    }
+
+    fun searchPlaces() {
+        val draft = current.value as? MeetupState.Draft ?: return
+        if (draft.query.isBlank() || draft.operation == DraftOperation.SNAP) return
+        current.value = draft.copy(operation = DraftOperation.SEARCH, notice = null, options = emptyList())
+        launchRequest(
+            work = { source.lookup(draft.city, draft.query.trim()) },
+            result = { lookup ->
+                updateDraft {
+                    it.copy(options = lookup.options, operation = null, notice = lookup.notice)
+                }
+            },
+            failed = ::onDraftFailure,
+        )
+    }
+
+    fun tapMap(point: PointE6) = chooseStart(StartPoint(null, point))
+
+    fun chooseStart(start: StartPoint) {
+        val draft = current.value as? MeetupState.Draft ?: return
+        if (draft.operation == DraftOperation.SNAP) return
+        invalidateRequest()
+        setStart(draft, start)
+    }
+
+    fun locationDenied() = editDraft { it.copy(notice = MeetupNotice.LOCATION_DENIED) }
+
+    fun useCurrentLocation() {
+        val draft = current.value as? MeetupState.Draft ?: return
+        if (draft.operation == DraftOperation.SNAP) return
+        current.value = draft.copy(operation = DraftOperation.LOCATION, notice = null)
+        launchRequest(
+            work = { source.currentLocation() },
+            result = { point ->
+                val latest = current.value as? MeetupState.Draft ?: return@launchRequest
+                if (point == null) {
+                    current.value = latest.copy(operation = null, notice = MeetupNotice.LOCATION_UNAVAILABLE)
+                } else {
+                    setStart(latest, StartPoint(null, point))
+                }
+            },
+            failed = { updateDraft { it.copy(operation = null, notice = MeetupNotice.LOCATION_UNAVAILABLE) } },
+        )
+    }
+
+    fun addFriend() {
+        val draft = current.value as? MeetupState.Draft ?: return
+        if (draft.operation == DraftOperation.SNAP) return
+        val name = draft.name.trim()
+        val start = draft.start
+        if (name.isEmpty() || start == null) {
+            val notice = if (name.isEmpty()) MeetupNotice.NAME_REQUIRED else MeetupNotice.START_REQUIRED
+            current.value = draft.copy(notice = notice)
+            return
+        }
+        current.value = draft.copy(operation = DraftOperation.SNAP, notice = null)
+        launchRequest(
+            work = { source.snap(draft.city, start.point, draft.mode) },
+            result = { origin ->
+                if (origin == null) {
+                    updateDraft { it.copy(operation = null, notice = MeetupNotice.NO_ROAD) }
+                } else {
+                    val friend = MeetupFriend(name, start, origin)
+                    friends = if (draft.editIndex == null) {
+                        friends + friend
+                    } else {
+                        friends.mapIndexed { index, existing -> if (index == draft.editIndex) friend else existing }
+                    }
+                    current.value = MeetupState.Friends(draft.city, friends)
+                }
+            },
+            failed = ::onDraftFailure,
+        )
+    }
+
+    fun showResults() {
+        val list = current.value as? MeetupState.Friends ?: return
+        if (list.friends.size < 2) return
+        rank(MeetupState.Results(list.city, list.friends))
+    }
+
+    fun setCategory(category: VenueCategory?) {
+        val results = current.value as? MeetupState.Results ?: return
+        if (category != results.category) rank(results.copy(category = category))
+    }
+
+    fun retryResults() {
+        val results = current.value as? MeetupState.Results ?: return
+        rank(results)
+    }
+
+    fun selectVenue(id: Long) {
+        val results = current.value as? MeetupState.Results ?: return
+        if (results.venues.any { it.venue.id == id }) current.value = results.copy(selectedId = id)
+    }
+
+    private fun rank(results: MeetupState.Results) {
+        val loading = results.copy(venues = emptyList(), selectedId = null, busy = true, notice = null)
+        current.value = loading
+        val categories = results.category?.let(::setOf) ?: allCategories
+        launchRequest(
+            work = { source.rank(results.city, results.friends.map { it.origin }, categories) },
+            result = { result ->
+                val notice = when {
+                    result.venues.isNotEmpty() -> null
+                    result.anyJointlyReachableVenue -> MeetupNotice.NO_CATEGORY_RESULTS
+                    else -> MeetupNotice.NO_REACHABLE_VENUE
+                }
+                current.value = loading.copy(
+                    venues = result.venues,
+                    selectedId = result.venues.firstOrNull()?.venue?.id,
+                    busy = false,
+                    notice = notice,
+                )
+            },
+            failed = { current.value = loading.copy(busy = false, notice = MeetupNotice.LOAD_FAILED) },
+        )
+    }
+
+    private fun setStart(draft: MeetupState.Draft, start: StartPoint) {
+        current.value = if (draft.city.contains(start.point)) {
+            draft.copy(start = start, options = emptyList(), operation = null, notice = null)
+        } else {
+            draft.copy(operation = null, notice = MeetupNotice.OUTSIDE_AREA)
+        }
+    }
+
+    private fun editDraft(edit: (MeetupState.Draft) -> MeetupState.Draft) =
+        updateDraft { if (it.operation == DraftOperation.SNAP) it else edit(it) }
+
+    private fun updateDraft(edit: (MeetupState.Draft) -> MeetupState.Draft) {
+        val draft = current.value as? MeetupState.Draft ?: return
+        current.value = edit(draft)
+    }
+
+    private fun onDraftFailure() =
+        updateDraft { it.copy(operation = null, notice = MeetupNotice.LOAD_FAILED) }
+
+    private fun invalidateRequest() {
+        requestId++
+        request?.cancel()
+        request = null
+    }
+
+    private fun <T> launchRequest(work: suspend () -> T, result: (T) -> Unit, failed: () -> Unit) {
+        invalidateRequest()
+        val id = requestId
+        request = viewModelScope.launch {
+            try {
+                val value = work()
+                if (id == requestId) result(value)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (id == requestId) failed()
+            }
+        }
+    }
+
+    private companion object {
+        val allCategories = VenueCategory.entries.toSet()
+    }
+}
