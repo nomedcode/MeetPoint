@@ -16,6 +16,7 @@ object CityFiles {
     private const val MAX_EDGES = 10_000_000
     private const val MAX_GEOMETRY = 12_000_000
     private const val MAX_ENTRIES = 1_000_000
+    private const val READ_CHUNK_INTS = 16_384
     const val MAX_NAME_BYTES = 1_024
 
     private enum class Part(val filename: String, val code: Int) {
@@ -134,11 +135,17 @@ object CityFiles {
 
     private fun DataInputStream.ints(count: Int): IntArray {
         // Grow only as the stream delivers data, so a short file cannot allocate its declared size.
-        var values = IntArray(minOf(count, 16_384))
-        for (index in 0 until count) {
-            val value = readInt()
-            if (index == values.size) values = values.copyOf(minOf(count, values.size * 2))
-            values[index] = value
+        // Decode whole chunks: one readInt per value costs four synchronized byte reads on Android.
+        val chunk = minOf(count, READ_CHUNK_INTS)
+        val bytes = ByteArray(chunk * Int.SIZE_BYTES)
+        var values = IntArray(chunk)
+        var filled = 0
+        while (filled < count) {
+            val length = minOf(count - filled, READ_CHUNK_INTS)
+            readFully(bytes, 0, length * Int.SIZE_BYTES)
+            if (filled + length > values.size) values = values.copyOf(minOf(count, values.size * 2))
+            ByteBuffer.wrap(bytes).asIntBuffer().get(values, filled, length)
+            filled += length
         }
         return values
     }
