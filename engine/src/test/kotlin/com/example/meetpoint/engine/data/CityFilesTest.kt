@@ -102,14 +102,47 @@ class CityFilesTest {
         val longest = "é".repeat(512)
         val decoded = read(write(data.copy(places = listOf(Place(longest, first, 0)))))
         assertEquals(longest, decoded.places.single().name)
-        assertFails { write(data.copy(places = listOf(Place(longest + "a", first, 0)))) }
+        assertFailsWith<IllegalArgumentException> { write(data.copy(places = listOf(Place(longest + "a", first, 0)))) }
 
         val files = write(data)
         val places = files.getValue("places.bin").copyOf()
-        val name = "Stasiun".encodeToByteArray()
-        val start = (0..places.size - name.size).first { places.copyOfRange(it, it + name.size).contentEquals(name) }
-        places[start] = 0xFF.toByte()
+        places[nameStart(places)] = 0xFF.toByte()
         assertFailsWith<CharacterCodingException> { read(files + ("places.bin" to places)) }
+
+        // 24-byte header and the entry count, then the first name's declared byte length.
+        val oversized = files.getValue("places.bin").copyOf()
+        ByteBuffer.wrap(oversized).putInt(28, CityFiles.MAX_NAME_BYTES + 1)
+        val failure = assertFailsWith<IllegalArgumentException> { read(files + ("places.bin" to oversized)) }
+        assertEquals("Invalid city file count: 1025", failure.message)
+    }
+
+    @Test
+    fun readRejectsControlBytesBlankNamesAndInvalidUtf8Forms() {
+        val files = write(data)
+        fun withName(vararg replacement: Int): Map<String, ByteArray> {
+            val places = files.getValue("places.bin").copyOf()
+            val start = nameStart(places)
+            replacement.forEachIndexed { index, byte -> places[start + index] = byte.toByte() }
+            return files + ("places.bin" to places)
+        }
+        for (control in listOf(0x00, 0x0A, 0x1B, 0x7F)) {
+            assertFailsWith<IllegalArgumentException> { read(withName(control)) }
+        }
+        assertFailsWith<IllegalArgumentException> { read(withName(*IntArray(7) { 0x20 })) }
+        // Overlong NUL and an encoded lone surrogate both need the strict decoder to reject them.
+        assertFailsWith<CharacterCodingException> { read(withName(0xC0, 0x80)) }
+        assertFailsWith<CharacterCodingException> { read(withName(0xED, 0xA0, 0x80)) }
+    }
+
+    @Test
+    fun roundTripsRoadArraysEndingExactlyOnReadChunkBoundaries() {
+        for (nodes in listOf(16_384, 32_768)) {
+            val chain = chainData(nodes)
+            val decoded = read(write(chain))
+            for ((original, copy) in roadArrays(chain.roads).zip(roadArrays(decoded.roads))) {
+                assertContentEquals(original, copy)
+            }
+        }
     }
 
     @Test
@@ -142,8 +175,9 @@ class CityFilesTest {
     }
 
     // A one-way chain longer than the reader's 16,384-int chunk, with distinct values in every array.
-    private val largeData = run {
-        val nodes = 40_000
+    private val largeData = chainData(40_000)
+
+    private fun chainData(nodes: Int): CityData {
         val edges = nodes - 1
         val chain = RoadGraph(
             latitudes = IntArray(nodes) { -6_200_000 - it },
@@ -158,7 +192,13 @@ class CityFilesTest {
             geometryLatitudes = IntArray(edges) { -6_200_000 - it },
             geometryLongitudes = IntArray(edges) { 106_800_001 + it },
         )
-        CityData(City.JABODETABEK, chain, listOf(Venue(7, "Ujung", VenueCategory.CAFE, first, edges)), emptyList())
+        return CityData(City.JABODETABEK, chain, listOf(Venue(7, "Ujung", VenueCategory.CAFE, first, edges)), emptyList())
+    }
+
+    /** Offset of the seven-byte "Stasiun" name inside an encoded places file. */
+    private fun nameStart(places: ByteArray): Int {
+        val name = "Stasiun".encodeToByteArray()
+        return (0..places.size - name.size).first { places.copyOfRange(it, it + name.size).contentEquals(name) }
     }
 
     private fun roadArrays(roads: RoadGraph): List<IntArray> = with(roads) {
