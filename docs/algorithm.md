@@ -179,4 +179,31 @@ native heap increase at the phase boundaries. Sampling runs every 5 ms.
 All three runs returned five venues and evaluated 465,132 permitted edges.
 The optimized-search runs spent 445–464 ms reading the APK assets. The rest
 of the load time went to decoding, validation, allocation, and setup. City load
-remains above budget. The launcher passed the separate activity start check.
+was above budget until the decoding fixes below. The launcher passed the
+separate activity start check.
+
+#### Bulk decoding
+
+Two decoding costs caused the slow load. Road arrays were decoded with one
+`readInt()` per value, which makes four synchronized single-byte reads each.
+On the device, `places.bin` (2.15 MB) took 665–675 ms, mostly in strict UTF-8
+decoding of 73,031 short names. Over those names, the strict decoder took
+615–894 ms against 84–229 ms for an ASCII path. Of those names, 72,859 are
+ASCII. `CityFiles` now reads road arrays in 16,384-int chunks (`2b1292a`) and
+decodes ASCII names directly (`aad6497`). Names with any byte at or above `0x80`
+still use the strict decoder, and every name is still validated.
+
+The same emulator and RAM override ran 15 times after a cold boot, one
+instrumentation run each:
+
+| Measurement | Minimum | Median | Maximum | Budget |
+| --- | ---: | ---: | ---: | ---: |
+| City load | 1,247 ms | 1,435 ms | 2,696 ms | ≤2,000 ms |
+| Four-friend search | 294 ms | 411 ms | 621 ms | ≤1,000 ms |
+| Incremental engine memory | 111.7 MB | 112.8 MB | 112.8 MB | ≤150 MB |
+
+14 of 15 loads met the budget. The one exception, 2,696 ms, was the second run
+of the first series. Its asset read took a normal 327 ms. Another process was
+active on the host at that time, so host contention is the likely cause, but
+this is unconfirmed. The next 10 consecutive runs took 1,320–1,459 ms. Asset
+reads took 303–347 ms in every run.
