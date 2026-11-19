@@ -1,8 +1,13 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
+    application
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kover)
+}
+
+application {
+    mainClass = "com.example.meetpoint.pipeline.MainKt"
 }
 
 java {
@@ -16,6 +21,7 @@ kotlin {
 
 dependencies {
     implementation(project(":engine"))
+    implementation(libs.osmpbf)
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
