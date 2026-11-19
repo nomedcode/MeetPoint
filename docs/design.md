@@ -12,6 +12,12 @@ and nobody travels more than 10.0 km. Read via
 https://www.instagram.com/reel/DflXKs1nIwS/embed/captioned/ (the main URL is login-walled, and the video
 frames were not readable).
 
+**Scope change (2026-11-19).** The user narrowed the demo to Bandung only, with motorbike and car.
+Transit is out of scope, and the earlier city's data, tests and docs are removed. The interview
+answers, confirmed assumptions and verified facts below are kept as recorded; the design sections
+reflect the new scope.
+The 1.44 road congestion factor from the earlier calibration is reused for Bandung as an assumption.
+
 **Why.** MeetPoint brings the meetup search to friend groups through a Kotlin Android app.
 
 **Path.** Architectural: a new project with no existing code. `C:\Users\faiqh` is not a git repo, and
@@ -104,23 +110,6 @@ cannot be built locally.
 - **Oracle Always Free:** cut to 2 OCPU / 12 GB on A1 (reported effective 2026-06-15), with idle
   reclamation after 7 days below 20%. Source: docs.oracle.com FreeTier page, infoq.com/news/2026/07/
 
-## Verified transit data (2026-11-19)
-
-- **KRL (used).** Community feed `open-krl` v0.1.0, released 2026-09-18 and licensed CC-BY 4.0:
-  https://github.com/open-krl/pipeline/releases/download/v0.1.0/krl_gtfs_v1.zip
-  - 6 lines, 94 stations, Mon–Fri only, with the calendar ending 2026-12-31.
-  - GAPEKA 2026 takes effect 2026-12-01, so times will drift. The pipeline ignores the calendar and
-    applies the weekday pattern, and the app labels it "KRL timetable as of Sep 2026".
-- **TransJakarta (used).** The official feed from PT Transportasi Jakarta covers BRT, non-BRT and
-  Mikrotrans, 241 routes. **No license is stated**, though the operator listed it as "Data Terbuka".
-  - All trips are headway-based.
-  - Mirror: https://files.mobilitydatabase.org/mdb-1909/latest.zip (latest copy 2026-11-14). The
-    producer host failed DNS on 2026-11-19.
-- **Not used.** MRT Jakarta and LRT Jabodebek: community feeds with the operators' rights uncleared.
-  LRT Jakarta: out of date. Whoosh, the airport rail link and all Bandung systems: no feed found.
-  There is no public GTFS-RT anywhere.
-- Sources: mobilitydatabase.org/feeds/gtfs/mdb-1909, github.com/open-krl/pipeline, the research report.
-
 ## Approaches
 
 User asked "which is the most worth it free". **Chosen: A, the phone does the math.**
@@ -144,8 +133,8 @@ One Gradle repo at `C:\Users\faiqh\AndroidStudioProjects\MeetPoint`.
 
 | Module | What it is | Depends on |
 |---|---|---|
-| `engine/` | Pure Kotlin/JVM library with no Android imports. Holds fair search, the transit layer, venue ranking, place search, the link codec and the city-file reader/writer. Becomes KMP `commonMain` when iOS arrives. | stdlib only |
-| `pipeline/` | Kotlin CLI run on the PC. Turns the Geofabrik Java `.osm.pbf` plus GTFS zips into per-city data files. Reuses `engine`'s file-format code so the reader and writer can't drift apart. | `engine`, 1 PBF reader |
+| `engine/` | Pure Kotlin/JVM library with no Android imports. Holds fair search, venue ranking, place search, the link codec and the city-file reader/writer. Becomes KMP `commonMain` when iOS arrives. | stdlib only |
+| `pipeline/` | Kotlin CLI run on the PC. Turns the Geofabrik Java `.osm.pbf` into per-city data files. Reuses `engine`'s file-format code so the reader and writer can't drift apart. | `engine`, 1 PBF reader |
 | `app/` | The Android app: Jetpack Compose + Material 3, ViewModel + StateFlow, manual DI via an `AppContainer`. Screen state lives in a sealed class, so there's no navigation library. | `engine`, MapLibre |
 | `web/` | Static pages (`/j` join, `/r` reply, `/x` result) plus `/.well-known/assetlinks.json`, on Firebase Hosting's free `*.web.app`. Vanilla JS, MapLibre GL JS from a CDN, OpenFreeMap tiles. | CDN only |
 
@@ -167,8 +156,8 @@ template already includes. No Play Services.
 
 ### 2. City data
 
-`pipeline` builds these files and they ship in the APK assets for the demo. There is one set per
-city, `jabodetabek` and `bandung`, each cut from the Java extract by bounding box.
+`pipeline` builds these files and they ship in the APK assets for the demo. There is one set for
+`bandung`, cut from the Java extract by bounding box.
 
 - **`roads.bin`:** a CSR graph stored in primitive arrays.
   - Nodes are lat/lon as E6 ints. Each edge has a target, a length in metres, and travel seconds per
@@ -183,10 +172,6 @@ city, `jabodetabek` and `bandung`, each cut from the Java extract by bounding bo
   name, a category and a snapped node.
 - **`places.bin`:** an offline gazetteer of named POIs, stations, campuses and `place=*` for search.
   Android `Geocoder` is the fallback when there's no match.
-- **`transit.bin` (Jabodetabek only):** a frequency-based transit layer built from GTFS. It holds
-  stops, ride edges with in-vehicle times from `stop_times`, boarding edges that cost headway ÷ 2
-  (the expected wait), and walking links between stops and streets. TransJakarta is already
-  headway-based. KRL's timetable is converted to an average headway per line.
 - **Spike:** size and load time are measured on a 3 GB-RAM emulator in week 1. Only one city is in
   memory at a time.
 
@@ -202,13 +187,6 @@ city, `jabodetabek` and `bandung`, each cut from the Java extract by bounding bo
     explores beyond that radius.
   - The "one by one" count (k separate searches) is computed only in visualize mode, for the
     comparison stat.
-- **Transit friends.** These run a Dijkstra on the walk + transit layer. Walks to stops are capped at
-  1 km, and the search joins the same lockstep as motorbike and car, so one algorithm covers every
-  mode.
-  - It is time-independent: every ETA is "estimated".
-  - Scope is KRL + TransJakarta in Jabodetabek, following the user's open-data policy. MRT and LRT
-    show "not covered yet", and Bandung has no transit.
-  - Timetable-exact RAPTOR is a post-demo upgrade.
 - **Output.** Venues with each friend's ETA, plus stats (roads checked). When visualize mode opens,
   a deterministic re-run records a trace of (edge, friend, time).
 
@@ -225,13 +203,12 @@ city, `jabodetabek` and `bandung`, each cut from the Java extract by bounding bo
   `Style.setGlobalStateProperty` (13.7.1). If that's unsupported or slow, fall back to about 30
   time-bucket layers revealed in sequence.
 - **Strings and attribution:** Bahasa Indonesia + English via string resources. The map shows the
-  OpenStreetMap and OpenFreeMap attribution, and an About screen credits open-krl (CC-BY 4.0) and
-  TransJakarta for the transit data.
+  OpenStreetMap and OpenFreeMap attribution.
 
 ### 5. Invites: WhatsApp round-trip, no database
 
 1. The organizer taps Invite, and the share sheet sends this to WhatsApp:
-   `https://<project>.web.app/j#v=1&c=jabodetabek&g=<group>`
+   `https://<project>.web.app/j#v=1&c=bandung&g=<group>`
 2. The friend opens it. An App Link opens MeetPoint if it's installed, otherwise the static page
    loads. They pick a spot (browser geolocation or a tap on the map) and a travel mode.
 3. The page shares a reply link back through the share sheet:
@@ -258,14 +235,12 @@ security review.
 
 | Case | Behaviour |
 |---|---|
-| Spot outside both cities | "MeetPoint covers Jabodetabek and Bandung for now" |
-| Friends in different cities | "Everyone needs to be in the same city" (cross-city support comes after the demo) |
+| Spot outside Bandung | "MeetPoint covers Bandung for now" |
 | Spot on a disconnected road piece | Snap to the nearest node in the main connected component |
 | Someone is more than 2 h from every venue | Show the best spot with a warning |
 | Map tiles fail (offline) | The results list still works; the map area shows "Map unavailable" |
 | Location permission denied | Fall back to search or tap-the-map |
 | `Geocoder` missing | Offline place search only |
-| Transit picked in Bandung | "Transit isn't covered in Bandung yet", with a prompt to pick motorbike or car |
 | Bad or tampered link | `LinkCodec` rejects it with a clear message |
 
 ### 7. Testing and docs (graded)
@@ -273,17 +248,16 @@ security review.
 - **Engine tests:**
   - hand-built graphs with known answers
   - minimax cross-checked by brute force on random small graphs
-  - the transit-layer builder on a hand-made mini GTFS (frequencies + `stop_times`)
   - `LinkCodec` test vectors, also run by the web page's JS test
-- **Golden test (the reel):** Kota Tua, Museum MACAN, Lebak Bulus and Halim with the distance metric
-  must land near Plaza Semanggi, with a max of about 10 km.
+- **Golden test (Bandung):** four friends at selected landmarks, with the
+  distance metric. The engine's venue and longest trip are checked against the map, then pinned.
 - **Coverage:** tests first, with 80%+ coverage on `engine` and `pipeline` logic via Kover.
 - **App:** ViewModel unit tests, a Compose UI test of the main flow, and a manual demo checklist on a
   3 GB-RAM emulator (plus a real phone if one is available).
 - **Spike performance targets:** city load ≤ 2 s, a 4-friend road search ≤ 1 s, engine memory
   ≤ 150 MB.
 - **Docs:** README (setup, how to run, architecture diagram), `docs/algorithm.md` (lockstep minimax,
-  frequency-based transit, complexity, the reel comparison), `docs/privacy.md`, and the coverage report.
+  complexity, the golden-test comparison), `docs/privacy.md`, and the coverage report.
 - **Walkthroughs:** each milestone ends with a short walkthrough so you can explain the code to
   lecturers.
 
@@ -291,19 +265,16 @@ security review.
 
 | Week | Dates | Deliverable |
 |---|---|---|
-| 1 | Nov 19–25 | Repo + Gradle; `pipeline` for Jabodetabek roads; `engine` fair search + tests; size/memory spike |
-| 2 | Nov 26–Dec 2 | App: add friends, modes, result + map + Google Maps handoff → **M1** |
+| 1 | Nov 19–25 | Repo + Gradle; `pipeline` for roads; `engine` fair search + tests; size/memory spike |
+| 2 | Nov 26–Dec 2 | Bandung city data; app: add friends, modes, result + map + Google Maps handoff → **M1** |
 | 3 | Dec 3–9 | Visualize mode → **M2** |
 | 4 | Dec 10–16 | WhatsApp round-trip invites + web pages → **M3** |
-| 5 | Dec 17–23 | Transit (KRL + TransJakarta) + Bandung roads → **M4** |
+| 5 | Dec 17–23 | Buffer for demo hardening: fix M1–M3 defects, repeat the 3 GB checks → **M4** |
 | 6 | Dec 24–31 | Polish, strings, docs, demo rehearsal, buffer for the holidays |
 
-This schedule is aggressive for 6 weeks. If it slips, **transit gets cut first, then Bandung**. Core,
+This schedule is aggressive for 6 weeks. If it slips, the week 5 buffer absorbs it first. Core,
 visualize mode and invites are protected.
 
 **After the demo (2027):** Play Console account → closed test (12 testers × 14 days) → production. A
 distinctive store name. An offline PMTiles basemap, since OpenFreeMap can disappear without notice.
-Optionally, live sessions.
-Before any public release, get written permission for the TransJakarta data
-(ppid@transjakarta.co.id), and refresh KRL once open-krl publishes the GAPEKA 2026 timetable. Later
-options: timetable-exact RAPTOR, and MRT/LRT once the operators give permission.
+Optionally, live sessions. Later options: transit routing and more cities.

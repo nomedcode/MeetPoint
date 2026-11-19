@@ -7,8 +7,8 @@ the longest estimated trip travels for the least time. The organizer can enter e
 starting point or collect replies through WhatsApp. Friends choose their travel modes individually.
 
 Deliver a working Android APK for a campus demo by **2026-12-31**. The target is a budget phone with
-3–4 GB RAM. The planned demo covers motorbike and car in Jabodetabek and Bandung, and public transit
-in Jabodetabek using KRL and TransJakarta. The app supports Bahasa Indonesia and English. Routing
+3–4 GB RAM. The planned demo covers motorbike and car in Bandung. The app supports Bahasa Indonesia
+and English. Routing
 and venue ranking run on the organizer's phone with bundled data. Use free-tier infrastructure
 without a card or backend for meetup data. The product decisions and dated research are in the
 [design brief](design.md).
@@ -17,8 +17,8 @@ without a card or backend for meetup data. The product decisions and dated resea
 
 | Component | Responsibility and boundary |
 | --- | --- |
-| `engine/` | Pure Kotlin/JVM with the standard library. Owns fair search, venue ranking, place search, transit graph logic, city file serialization and `LinkCodec`. Keep the core portable to KMP `commonMain` for a future iOS app. |
-| `pipeline/` | PC-side Kotlin CLI that builds city assets from OSM and GTFS. Depends on `engine` and uses its city file format. Use `org.openstreetmap.pbf:osmpbf:1.8.0` here only. |
+| `engine/` | Pure Kotlin/JVM with the standard library. Owns fair search, venue ranking, place search, city file serialization and `LinkCodec`. Keep the core portable to KMP `commonMain` for a future iOS app. |
+| `pipeline/` | PC-side Kotlin CLI that builds city assets from OSM. Depends on `engine` and uses its city file format. Use `org.openstreetmap.pbf:osmpbf:1.8.0` here only. |
 | `app/` | Android app with Compose, Material 3, ViewModel and StateFlow, a sealed class for screen state, and manual dependency injection through `AppContainer`. Depends on `engine`. Host MapLibre Native Android `13.7.1` in `AndroidView`. Use `LocationManagerCompat.getCurrentLocation` for GPS. |
 | `web/` | Vanilla JavaScript pages for `/j`, `/r` and `/x`, served through Firebase Hosting on its free `web.app` subdomain. Serve `/.well-known/assetlinks.json` for verified Android App Links. Pin the MapLibre GL JS CDN version at implementation time. |
 
@@ -28,7 +28,7 @@ and the app has no Play Services dependency or Firebase SDK. See the [design bri
 
 ## 2. City data
 
-Cut Jabodetabek and Bandung by bounding box from the Geofabrik Java extract. Package the generated
+Cut Bandung by bounding box from the Geofabrik Java extract. Package the generated
 files as APK assets and keep only one city's data in memory at a time. Regenerate city assets
 through the pipeline. [Geofabrik Java extract](https://download.geofabrik.de/asia/indonesia/java.html)
 
@@ -37,20 +37,12 @@ through the pipeline. [Geofabrik Java extract](https://download.geofabrik.de/asi
 | `roads.bin` | A compressed sparse row graph in primitive arrays. Store node coordinates as E6 integers, and edge targets, lengths in metres, and travel seconds for car, motorbike and walking. Use a sentinel for a mode that cannot traverse an edge. Merge degree-two chains while preserving allowed routes and costs. Keep simplified drawing geometry separate. |
 | `venues.bin` | Named OSM malls, cafés, restaurants, fast-food places and food courts. Store the name, category and snapped road node for each venue. |
 | `places.bin` | An offline search index of named points of interest, stations, campuses and `place=*` entries. Try Android `Geocoder` when the local search has no match. Use its asynchronous API on API 33 and later. |
-| `transit.bin` | Jabodetabek stops, walking links to streets, ride edges with in-vehicle times from GTFS `stop_times`, and boarding edges with a cost of half the headway. Use TransJakarta's published headways and derive an average KRL headway per line from the timetable. |
 
 Honor OSM access tags and direction. Cars may use toll motorways where allowed. Block motorbikes
 on motorways and `motorcycle=no` ways. Block walking on motorways and trunks. Estimate road times
 from free-flow speeds by road class and a single tunable congestion factor. Spot-check about ten
 routes against Google Maps by hand and document the results. Measure APK asset size, city load time
-and engine memory on a 3 GB RAM emulator in week 1.
-
-The demo uses the open-krl v0.1.0 weekday pattern independent of the feed calendar and labels it
-**KRL timetable as of Sep 2026**. TransJakarta covers BRT, non-BRT and Mikrotrans and is limited to
-demo use pending written permission. Mark MRT and LRT as **not covered yet**. Bandung uses the road
-modes. Apply the licensing and attribution rules in §4 and §8.
-[open-krl v0.1.0 GTFS archive](https://github.com/open-krl/pipeline/releases/download/v0.1.0/krl_gtfs_v1.zip) ·
-[TransJakarta feed](https://mobilitydatabase.org/feeds/gtfs/mdb-1909)
+and engine memory on a 3 GB RAM emulator in week 1. Apply the attribution rules in §4.
 
 ## 3. Venue selection and estimated times
 
@@ -61,9 +53,8 @@ at least three when three or more venues survive these rules. Display the availa
 fewer qualify. Compare travel times at engine precision before rounding for display.
 
 1. Start one Dijkstra search per friend. Maintain each friend's distances separately and advance
-   the searches using one global min-heap ordered by travel time. Use road edges permitted by that
-   friend's mode, or walk and transit edges for a transit friend. Cap a walk to a transit stop at
-   1 km. The transit weights model expected waiting and are independent of departure time.
+   the searches using one global min-heap ordered by travel time. Use the road edges permitted by
+   that friend's mode.
 2. A venue becomes eligible for ranking when every friend's shortest time to it is settled. The
    last settle gives its longest trip. Process all venues with that score and order them by total
    trip time before applying the spacing rule. Use a consistent tie order when both scores match.
@@ -96,8 +87,7 @@ the edge's time value. If that approach is unsupported or too slow, reveal about
 in order. Use the same inputs and road-counting rule for both comparison runs.
 
 Localize the UI through string resources. Show **© OpenStreetMap contributors** for ODbL 1.0 data and
-the required OpenFreeMap attribution on the maps. The About screen credits open-krl under CC-BY
-4.0 and TransJakarta when its data is used.
+the required OpenFreeMap attribution on the maps.
 
 ## 5. WhatsApp invites, validation and privacy
 
@@ -124,15 +114,13 @@ Basemap requests, optional geocoding, directions and WhatsApp sharing use extern
 
 | Condition | Expected behavior |
 | --- | --- |
-| A spot is outside both metros | Show “MeetPoint covers Jabodetabek and Bandung for now.” |
-| Friends are in different metros | Show “Everyone needs to be in the same city.” |
+| A spot is outside Bandung | Show “MeetPoint covers Bandung for now.” |
 | A starting spot snaps to a disconnected road fragment | Snap to the nearest node in the main connected component. |
 | The best jointly reachable venue has a longest trip over two hours | Show the best venue with a warning that at least one trip will take more than two hours. This covers cases where a friend is more than two hours from every venue. |
 | No venue is reachable by everyone | Show a clear empty result and let the organizer edit locations or modes. |
 | Map tiles are unavailable | Keep the results list usable and show “Map unavailable” in the map area. |
 | Location permission is denied | Offer search or map tapping. |
 | Geocoder is unavailable | Use offline place search. |
-| Someone selects transit in Bandung | Show “Transit isn't covered in Bandung yet” and prompt for motorbike or car. |
 | A link fails validation | Show a clear error and leave the friend list unchanged. |
 
 ## 7. Acceptance and verification
@@ -140,8 +128,8 @@ Basemap requests, optional geocoding, directions and WhatsApp sharing use extern
 | Check | Pass condition |
 | --- | --- |
 | Search correctness | Hand-built graphs cover mixed modes, unreachable venues, spacing and ties at the cutoff. Compare the lockstep result against independent shortest paths and brute-force ranking on random small graphs. |
-| Jakarta golden test | In a distance-only test, Kota Tua, Museum MACAN, Lebak Bulus and Halim produce a result near Plaza Semanggi with a longest trip of about 10 km. Demo ranking continues to use estimated time. |
-| Data and links | A hand-built GTFS fixture with frequencies and `stop_times` verifies transit graph generation. Run the same valid and invalid JSON link vectors through Kotlin and JavaScript. Verify on-device reply import and that session data expires by 24 hours. |
+| Bandung golden test | In a distance-only test, four friends starting at selected landmarks produce a pinned venue and longest trip. Check the result against the map before pinning it. Demo ranking continues to use estimated time. |
+| Data and links | Run the same valid and invalid JSON link vectors through Kotlin and JavaScript. Verify on-device reply import and that session data expires by 24 hours. |
 | Android behavior | Run ViewModel unit tests, a Compose UI test of the main flow, and the manual demo checklist on a 3 GB RAM emulator. Repeat on a real phone if one is available. Verify bilingual strings, fallback behavior, visualization and the invite round trip. |
 | Performance | On the 3 GB RAM emulator, load a city in at most 2 s, run a four-friend road search in at most 1 s, and keep engine memory at or below 150 MB. Record measured results and the demo assets' size. |
 
@@ -156,7 +144,7 @@ the repo root on Windows and run the Kover verification task configured in the G
 ```
 
 Include a README with setup, run instructions and an architecture diagram, `docs/algorithm.md`
-with the search, transit model, complexity and reel comparison, `docs/privacy.md`, and the
+with the search, complexity and golden-test comparison, `docs/privacy.md`, and the
 coverage report. Give a short walkthrough at each milestone so the organizer can explain the
 implementation to the lecturers. Before calling a code milestone done, show build, test and
 coverage output, review the Kotlin code, and security-review `LinkCodec` changes.
@@ -165,28 +153,26 @@ coverage output, review the Kotlin code, and security-review `LinkCodec` changes
 
 | Dates in 2026 | Deliverable |
 | --- | --- |
-| Nov 19–25 | Set up Gradle, build Jabodetabek road data and the fair-search engine, test them, and measure size and memory. |
-| Nov 26–Dec 2 | **M1** delivers the Android road-mode flow for Jabodetabek, including results, map and directions. |
+| Nov 19–25 | Set up Gradle, build road data and the fair-search engine, test them, and measure size and memory. |
+| Nov 26–Dec 2 | **M1** switches the city data to Bandung and delivers the Android road-mode flow, including results, map and directions. |
 | Dec 3–9 | **M2** adds the search replay and road-check comparison. |
 | Dec 10–16 | **M3** adds WhatsApp round-trip invites, verified App Links and static web pages. |
-| Dec 17–23 | **M4** adds Jabodetabek transit and Bandung road routing. |
+| Dec 17–23 | **M4** is a buffer for demo hardening: fix defects found in M1–M3 and repeat the 3 GB performance checks. |
 | Dec 24–31 | Polish both languages, finish documentation and rehearse the demo. Keep time for fixes. |
 
-Produce a demo-ready APK at each numbered milestone. If the schedule slips, cut transit first and
-then Bandung. Protect the road-mode core, visualization and invites.
+Produce a demo-ready APK at each numbered milestone. If the schedule slips, use the M4 buffer
+first. Protect the road-mode core, visualization and invites.
 
 The public Android release is a 2027 milestone. Choose a distinctive store name and recheck
 Play Console's applicable testing requirements before scheduling release. The design records a
 closed test of at least 12 testers for 14 consecutive days for qualifying personal accounts.
-Before public release with TransJakarta data, obtain written permission from
-`ppid@transjakarta.co.id`. Refresh the KRL feed once open-krl publishes the GAPEKA 2026 timetable.
-Exclude the MRT Jakarta and LRT Jabodebek community feeds from shipped builds. An offline PMTiles
-basemap, timetable-based RAPTOR, optional live sessions and cross-metro routing are post-demo work.
+An offline PMTiles basemap, transit routing, optional live sessions and more cities are post-demo
+work.
 
 ## Open implementation decisions
 
-- Set the two city bounding boxes, road speed table, venue spacing measurement, and numeric
-  tolerances for “near Plaza Semanggi” and “about 10 km” before fixing the corresponding fixtures.
+- Set the Bandung bounding box, road speed table, venue spacing measurement, and the golden-test
+  landmarks and tolerances before fixing the corresponding fixtures.
 - Define what counts as a road check and the stopping rule for the separate-search baseline
   before comparing it with the lockstep replay in M2.
 - Finalize the version 1 link contract before M3. Decide how a reply identifies its target meetup,
