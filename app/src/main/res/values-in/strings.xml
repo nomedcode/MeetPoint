@@ -36,6 +36,8 @@
     <string name="directions_unavailable">Petunjuk arah tidak bisa dibuka.</string>
     <string name="map_unavailable">Peta tidak tersedia</string>
     <string name="map_loading">Memuat peta</string>
+    <string name="map_description">Peta pertemuan</string>
+    <string name="friends_limit">Batas jumlah teman tercapai: %1$d.</string>
     <string name="lookup_in_progress">Mencari tempat</string>
     <string name="locating">Mencari lokasi Anda</string>
     <string name="saving_friend">Mencari jalan terdekat</string>

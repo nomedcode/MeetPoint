@@ -39,6 +39,8 @@
     <string name="directions_unavailable">Directions could not be opened.</string>
     <string name="map_unavailable">Map unavailable</string>
     <string name="map_loading">Loading map</string>
+    <string name="map_description">Meetup map</string>
+    <string name="friends_limit">Friend limit reached: %1$d.</string>
     <string name="map_attribution" translatable="false">OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors</string>
     <string name="lookup_in_progress">Finding places</string>
     <string name="locating">Getting your location</string>

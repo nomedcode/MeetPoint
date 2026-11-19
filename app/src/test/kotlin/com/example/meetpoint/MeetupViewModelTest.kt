@@ -147,6 +147,88 @@ class MeetupViewModelTest {
     }
 
     @Test
+    fun keepsEngineOrderWhenItDiffersFromLongestTripOrder() = scenario { model, source ->
+        addTwo(model)
+        val winner = ranked(9, 7_300L)
+        val alternative = ranked(3, 60L)
+        source.rankResult = SearchResult(listOf(winner, alternative), 3, true)
+        model.showResults()
+        advanceUntilIdle()
+        assertEquals(listOf(winner, alternative), model.results.venues)
+        assertEquals(9L, model.results.selectedId)
+    }
+
+    @Test
+    fun rankFailureThenRetryRecovers() = scenario { model, source ->
+        addTwo(model)
+        source.rankFailures = 1
+        source.rankResult = SearchResult(listOf(ranked(1)), 3, true)
+        model.showResults()
+        advanceUntilIdle()
+        assertEquals(MeetupNotice.LOAD_FAILED, model.results.notice)
+        assertFalse(model.results.busy)
+        assertTrue(model.results.venues.isEmpty())
+        model.retryResults()
+        advanceUntilIdle()
+        assertNull(model.results.notice)
+        assertEquals(listOf(ranked(1)), model.results.venues)
+        assertEquals(listOf(VenueCategory.entries.toSet(), VenueCategory.entries.toSet()), source.categories)
+    }
+
+    @Test
+    fun editReplacesOnlyThatFriendAndRemoveDropsIt() = scenario { model, _ ->
+        model.selectArea(City.BANDUNG)
+        add(model, "Ana")
+        model.showResults()
+        assertIs<MeetupState.Friends>(model.state.value)
+        add(model, "Budi")
+        add(model, "Citra")
+        model.editFriend(1)
+        assertEquals("Budi", model.draft.name)
+        model.setName("Bayu")
+        model.setMode(TravelMode.MOTORBIKE)
+        model.addFriend()
+        advanceUntilIdle()
+        model.removeFriend(0)
+        val friends = assertIs<MeetupState.Friends>(model.state.value).friends
+        assertEquals(listOf("Bayu", "Citra"), friends.map { it.name })
+        assertEquals(listOf(TravelMode.MOTORBIKE, TravelMode.CAR), friends.map { it.origin.mode })
+    }
+
+    @Test
+    fun capsFriendsButKeepsEditingAvailable() = scenario { model, _ ->
+        model.selectArea(City.JABODETABEK)
+        val start = StartPoint("Monas", jakarta)
+        repeat(MAX_FRIENDS) { add(model, "Friend $it", start) }
+        val full = assertIs<MeetupState.Friends>(model.state.value)
+        assertEquals(MAX_FRIENDS, full.friends.size)
+        assertFalse(full.canAddFriend)
+        model.openAddFriend()
+        assertIs<MeetupState.Friends>(model.state.value)
+        model.editFriend(0)
+        assertEquals("Friend 0", model.draft.name)
+    }
+
+    @Test
+    fun lookupUsesLocalPlacesBeforeGeocoder() = runTest {
+        var geocoded = 0
+        val online = PlaceLookup(listOf(StartPoint("Online", bandung)))
+        val local = lookupPlaces(listOf(station)) { geocoded++; online }
+        assertEquals(PlaceLookup(listOf(station)), local)
+        assertEquals(0, geocoded)
+        assertEquals(online, lookupPlaces(emptyList()) { geocoded++; online })
+        assertEquals(1, geocoded)
+    }
+
+    @Test
+    fun convertsOnlyValidDegrees() {
+        assertEquals(PointE6(-6_917_500, 107_619_123), pointFromDegrees(-6.9175, 107.6191234))
+        assertNull(pointFromDegrees(Double.NaN, 107.6))
+        assertNull(pointFromDegrees(-91.0, 107.6))
+        assertNull(pointFromDegrees(-6.9, 180.5))
+    }
+
+    @Test
     fun ignoresResultAfterCityChange() = scenario { model, source ->
         addTwo(model)
         source.deferRanks = true
@@ -206,13 +288,15 @@ class MeetupViewModelTest {
 
     private fun TestScope.addTwo(model: MeetupViewModel) {
         model.selectArea(City.BANDUNG)
-        repeat(2) { index ->
-            model.openAddFriend()
-            model.setName("Friend ${index + 1}")
-            model.chooseStart(station)
-            model.addFriend()
-            advanceUntilIdle()
-        }
+        repeat(2) { index -> add(model, "Friend ${index + 1}") }
+    }
+
+    private fun TestScope.add(model: MeetupViewModel, name: String, start: StartPoint = station) {
+        model.openAddFriend()
+        model.setName(name)
+        model.chooseStart(start)
+        model.addFriend()
+        advanceUntilIdle()
     }
 
     private fun ranked(id: Long, cost: Long = 60) =
@@ -238,6 +322,7 @@ class MeetupViewModelTest {
         var snapAvailable = true
         var fail = false
         var deferRanks = false
+        var rankFailures = 0
         var rankResult = SearchResult(emptyList(), 0, false)
         val categories = mutableListOf<Set<VenueCategory>>()
         val pendingRanks = mutableListOf<Continuation<SearchResult>>()
@@ -253,6 +338,10 @@ class MeetupViewModelTest {
         }
         override suspend fun rank(city: City, friends: List<Origin>, categories: Set<VenueCategory>): SearchResult {
             this.categories.add(categories)
+            if (rankFailures > 0) {
+                rankFailures--
+                error("rank failed")
+            }
             return if (deferRanks) suspendCoroutine { pendingRanks.add(it) } else rankResult
         }
     }

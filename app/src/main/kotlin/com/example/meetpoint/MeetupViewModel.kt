@@ -50,7 +50,9 @@ internal sealed interface MeetupState {
         val busy: Boolean get() = operation != null
     }
 
-    data class Friends(val city: City, val friends: List<MeetupFriend>) : MeetupState
+    data class Friends(val city: City, val friends: List<MeetupFriend>) : MeetupState {
+        val canAddFriend: Boolean get() = friends.size < MAX_FRIENDS
+    }
 
     data class Results(
         val city: City,
@@ -64,6 +66,12 @@ internal sealed interface MeetupState {
 }
 
 internal val RankedVenue.hasLongTrip get() = longestTrip > 7_200
+
+/**
+ * Each friend adds one per-node cost array to the search (about 6.9 MB in Jabodetabek). Eight friends
+ * keep the engine within the 150 MB budget measured by PerformanceSmokeTest.
+ */
+internal const val MAX_FRIENDS = 8
 
 internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel() {
     private val current = MutableStateFlow<MeetupState>(MeetupState.Home)
@@ -85,6 +93,7 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
 
     fun openAddFriend() {
         val list = current.value as? MeetupState.Friends ?: return
+        if (!list.canAddFriend) return
         current.value = MeetupState.Draft(list.city)
     }
 

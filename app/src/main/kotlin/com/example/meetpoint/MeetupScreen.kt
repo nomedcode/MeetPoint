@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -39,7 +41,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -127,8 +132,10 @@ private fun FriendsScreen(screen: MeetupState.Friends, model: MeetupViewModel) {
             }
         }
         if (screen.friends.size < 2) Text(stringResource(R.string.friends_empty))
+        if (!screen.canAddFriend) Text(stringResource(R.string.friends_limit, MAX_FRIENDS))
         OutlinedButton(
             onClick = model::openAddFriend,
+            enabled = screen.canAddFriend,
             modifier = Modifier.fillMaxWidth().testTag("open-add-friend"),
         ) { Text(stringResource(R.string.add_friend)) }
         Button(
@@ -146,6 +153,8 @@ private fun DraftScreen(
     requestLocation: () -> Unit,
     mapContent: MapContent,
 ) {
+    // Only saving locks the form; a search or location request is replaced by the next input.
+    val editable = draft.operation != DraftOperation.SNAP
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().height(280.dp)) {
             mapContent(MapScene(draft.city, start = draft.start?.point), model::tapMap) {}
@@ -167,7 +176,7 @@ private fun DraftScreen(
                 onValueChange = { model.setName(it.take(NAME_LIMIT)) },
                 label = { Text(stringResource(R.string.friend_name)) },
                 singleLine = true,
-                enabled = !draft.busy,
+                enabled = editable,
                 modifier = Modifier.fillMaxWidth().testTag("friend-name"),
             )
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -176,12 +185,12 @@ private fun DraftScreen(
                     onValueChange = model::setQuery,
                     label = { Text(stringResource(R.string.search_places)) },
                     singleLine = true,
-                    enabled = !draft.busy,
+                    enabled = editable,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { model.searchPlaces() }),
                     modifier = Modifier.weight(1f).testTag("place-query"),
                 )
-                Button(onClick = model::searchPlaces, enabled = !draft.busy && draft.query.isNotBlank()) {
+                Button(onClick = model::searchPlaces, enabled = editable && draft.query.isNotBlank()) {
                     Text(stringResource(R.string.search))
                 }
             }
@@ -189,14 +198,15 @@ private fun DraftScreen(
                 Text(
                     startLabel(option),
                     modifier = Modifier.fillMaxWidth()
-                        .clickable(enabled = !draft.busy) { model.chooseStart(option) }
-                        .padding(vertical = 8.dp)
+                        .heightIn(min = 48.dp)
+                        .clickable(enabled = editable, role = Role.Button) { model.chooseStart(option) }
+                        .wrapContentHeight(Alignment.CenterVertically)
                         .testTag("place-option-$index"),
                 )
             }
             OutlinedButton(
                 onClick = requestLocation,
-                enabled = !draft.busy,
+                enabled = editable,
                 modifier = Modifier.fillMaxWidth().testTag("current-location"),
             ) { Text(stringResource(R.string.current_location)) }
             Text(stringResource(R.string.map_pick_hint), style = MaterialTheme.typography.bodySmall)
@@ -211,7 +221,7 @@ private fun DraftScreen(
                         Modifier.fillMaxWidth()
                             .selectable(
                                 selected = draft.mode == mode,
-                                enabled = !draft.busy,
+                                enabled = editable,
                                 role = Role.RadioButton,
                                 onClick = { model.setMode(mode) },
                             )
@@ -236,7 +246,7 @@ private fun DraftScreen(
             draft.notice?.let { NoticeText(it, draft.city) }
             Button(
                 onClick = model::addFriend,
-                enabled = !draft.busy,
+                enabled = editable,
                 modifier = Modifier.fillMaxWidth().testTag("save-friend"),
             ) { Text(stringResource(R.string.save_friend)) }
         }
@@ -370,7 +380,11 @@ private fun VenueCard(ranked: RankedVenue, friends: List<MeetupFriend>, selected
 
 @Composable
 private fun Busy(@StringRes label: Int) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         CircularProgressIndicator(Modifier.size(24.dp))
         Text(stringResource(label))
     }
@@ -391,7 +405,11 @@ private fun NoticeText(notice: MeetupNotice, city: City) {
         MeetupNotice.NO_CATEGORY_RESULTS -> stringResource(R.string.no_category_results)
         MeetupNotice.NO_REACHABLE_VENUE -> stringResource(R.string.no_reachable_venue)
     }
-    Text(text, color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("notice"))
+    Text(
+        text,
+        color = MaterialTheme.colorScheme.error,
+        modifier = Modifier.testTag("notice").semantics { liveRegion = LiveRegionMode.Polite },
+    )
 }
 
 @Composable

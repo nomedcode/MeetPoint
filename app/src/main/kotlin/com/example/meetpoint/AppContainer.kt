@@ -27,7 +27,10 @@ import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +39,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal class AppContainer(private val context: Context) : MeetupDataSource {
     private val cityLock = Mutex()
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var active: ActiveCity? = null
 
     override suspend fun lookup(city: City, query: String): PlaceLookup {
@@ -43,8 +47,7 @@ internal class AppContainer(private val context: Context) : MeetupDataSource {
         val local = withCity(city) { loaded ->
             loaded.search.find(query).take(10).map { StartPoint(it.name, it.point) }
         }
-        if (local.isNotEmpty()) return PlaceLookup(local)
-        return geocode(city, query)
+        return lookupPlaces(local) { geocode(city, query) }
     }
 
     override suspend fun snap(city: City, point: PointE6, mode: TravelMode): Origin? {
@@ -76,17 +79,17 @@ internal class AppContainer(private val context: Context) : MeetupDataSource {
         if (!Geocoder.isPresent()) return PlaceLookup(emptyList(), MeetupNotice.GEOCODER_UNAVAILABLE)
         val geocoder = Geocoder(context)
         val addresses = try {
-            val found = withTimeoutOrNull(8_000) {
+            withTimeoutOrNull(8_000) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     geocodeAsync(geocoder, city, query)
                 } else {
-                    withContext(Dispatchers.IO) { geocodeBlocking(geocoder, city, query) }
+                    // The blocking call ignores cancellation, so run it outside the request and stop waiting at the timeout.
+                    background.async { geocodeBlocking(geocoder, city, query) }.await()
                 }
             }
-            found ?: return PlaceLookup(emptyList(), MeetupNotice.GEOCODER_UNAVAILABLE)
         } catch (_: IOException) {
-            return PlaceLookup(emptyList(), MeetupNotice.GEOCODER_UNAVAILABLE)
-        }
+            null
+        } ?: return PlaceLookup(emptyList(), MeetupNotice.GEOCODER_UNAVAILABLE)
         val options = addresses.mapNotNull { address ->
             if (!address.hasLatitude() || !address.hasLongitude()) return@mapNotNull null
             val point = pointFromDegrees(address.latitude, address.longitude) ?: return@mapNotNull null
@@ -121,17 +124,20 @@ internal class AppContainer(private val context: Context) : MeetupDataSource {
         if (!fine && !coarse) return null
         val manager = context.getSystemService(LocationManager::class.java) ?: return null
         val providers = buildList {
-            if (fine) add(LocationManager.GPS_PROVIDER)
+            // The fused provider combines GPS and network, so it answers fastest indoors.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) add(LocationManager.FUSED_PROVIDER)
+            if (fine) add(LocationManager.GPS_PROVIDER)
             add(LocationManager.NETWORK_PROVIDER)
         }
-        for (provider in providers) {
-            if (!manager.isProviderEnabled(provider)) continue
-            val location = withTimeoutOrNull(8_000) { currentLocation(manager, provider) } ?: continue
-            val point = pointFromDegrees(location.latitude, location.longitude)
-            if (point != null) return point
+        return withTimeoutOrNull(10_000) {
+            for (provider in providers) {
+                if (!manager.isProviderEnabled(provider)) continue
+                val location = withTimeoutOrNull(5_000) { currentLocation(manager, provider) } ?: continue
+                val point = pointFromDegrees(location.latitude, location.longitude)
+                if (point != null) return@withTimeoutOrNull point
+            }
+            null
         }
-        return null
     }
 
     @SuppressLint("MissingPermission")
@@ -158,6 +164,10 @@ internal class AppContainer(private val context: Context) : MeetupDataSource {
 
 internal fun Context.hasPermission(permission: String): Boolean =
     ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+/** Offline place names come first; the online geocoder is only asked when they find nothing. */
+internal suspend fun lookupPlaces(local: List<StartPoint>, geocode: suspend () -> PlaceLookup): PlaceLookup =
+    if (local.isNotEmpty()) PlaceLookup(local) else geocode()
 
 internal fun pointFromDegrees(latitude: Double, longitude: Double): PointE6? =
     if (latitude in -90.0..90.0 && longitude in -180.0..180.0) {

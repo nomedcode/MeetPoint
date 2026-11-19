@@ -1,5 +1,11 @@
 package com.example.meetpoint
 
+import android.graphics.RectF
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +25,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -49,10 +57,16 @@ private const val PIN_LAYER = "meetup-alternatives"
 private const val CENTER_LAYER = "meetup-center"
 private const val SELECTED_LAYER = "meetup-selected"
 private const val START_LAYER = "meetup-start"
+private const val PIN_TOUCH_DP = 24f
 
-/** Hosts MapLibre for a meetup. Tile or style failures show a notice; the caller's cards stay usable. */
+/** Hosts MapLibre for a meetup. Style, tile or network failures show a notice; the caller's cards stay usable. */
 @Composable
-internal fun MeetupMap(scene: MapScene, tapMap: (PointE6) -> Unit, selectVenue: (Long) -> Unit) {
+internal fun MeetupMap(
+    scene: MapScene,
+    tapMap: (PointE6) -> Unit,
+    selectVenue: (Long) -> Unit,
+    styleUrl: String = STYLE_URL,
+) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val onTap by rememberUpdatedState(tapMap)
@@ -60,9 +74,32 @@ internal fun MeetupMap(scene: MapScene, tapMap: (PointE6) -> Unit, selectVenue: 
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
     var failed by remember { mutableStateOf(false) }
+    var offline by remember { mutableStateOf(false) }
+    val description = stringResource(R.string.map_description)
     val view = remember {
         MapLibre.getInstance(context.applicationContext)
         MapView(context)
+    }
+
+    DisposableEffect(context) {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                offline = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }
+
+            override fun onLost(network: Network) {
+                offline = true
+            }
+        }
+        if (connectivity == null) {
+            onDispose { }
+        } else {
+            offline = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true
+            connectivity.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
+            onDispose { connectivity.unregisterNetworkCallback(callback) }
+        }
     }
 
     DisposableEffect(view, lifecycle) {
@@ -83,7 +120,9 @@ internal fun MeetupMap(scene: MapScene, tapMap: (PointE6) -> Unit, selectVenue: 
             loaded.uiSettings.isRotateGesturesEnabled = false
             loaded.addOnMapClickListener { latLng ->
                 val screen = loaded.projection.toScreenLocation(latLng)
-                val hit = loaded.queryRenderedFeatures(screen, CENTER_LAYER, PIN_LAYER, SELECTED_LAYER)
+                val reach = PIN_TOUCH_DP * view.resources.displayMetrics.density
+                val area = RectF(screen.x - reach, screen.y - reach, screen.x + reach, screen.y + reach)
+                val hit = loaded.queryRenderedFeatures(area, CENTER_LAYER, PIN_LAYER, SELECTED_LAYER)
                     .firstNotNullOfOrNull { it.getStringProperty("id")?.toLongOrNull() }
                 if (hit != null) {
                     onSelect(hit)
@@ -92,7 +131,7 @@ internal fun MeetupMap(scene: MapScene, tapMap: (PointE6) -> Unit, selectVenue: 
                 }
                 true
             }
-            loaded.setStyle(STYLE_URL) { ready ->
+            loaded.setStyle(styleUrl) { ready ->
                 ready.addSource(GeoJsonSource(SOURCE_ID, FeatureCollection.fromFeatures(emptyList())))
                 ready.addLayer(pointLayer(PIN_LAYER, "alternative", "#1E88E5", 7f))
                 ready.addLayer(pointLayer(CENTER_LAYER, "winner", "#D81B60", 10f))
@@ -132,11 +171,20 @@ internal fun MeetupMap(scene: MapScene, tapMap: (PointE6) -> Unit, selectVenue: 
         style?.getSourceAs<GeoJsonSource>(SOURCE_ID)?.setGeoJson(scene.features())
     }
 
-    Box(Modifier.fillMaxSize().testTag("meetup-map")) {
+    Box(Modifier.fillMaxSize().testTag("meetup-map").semantics { contentDescription = description }) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
-        if (failed || style == null) {
+        if (failed || offline) {
+            // A top banner keeps any cached map content visible beneath it.
             Text(
-                stringResource(if (failed) R.string.map_unavailable else R.string.map_loading),
+                stringResource(R.string.map_unavailable),
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .padding(8.dp)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(12.dp),
+            )
+        } else if (style == null) {
+            Text(
+                stringResource(R.string.map_loading),
                 modifier = Modifier.align(Alignment.Center)
                     .background(MaterialTheme.colorScheme.surface)
                     .padding(12.dp),
@@ -145,7 +193,7 @@ internal fun MeetupMap(scene: MapScene, tapMap: (PointE6) -> Unit, selectVenue: 
         Text(
             stringResource(R.string.map_attribution),
             style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.align(Alignment.BottomStart)
+            modifier = Modifier.align(Alignment.BottomEnd)
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f))
                 .padding(horizontal = 4.dp, vertical = 2.dp),
         )

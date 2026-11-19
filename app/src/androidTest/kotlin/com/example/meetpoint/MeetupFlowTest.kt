@@ -6,8 +6,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -22,7 +27,9 @@ import com.example.meetpoint.engine.search.Origin
 import com.example.meetpoint.engine.search.RankedVenue
 import com.example.meetpoint.engine.search.SearchResult
 import com.example.meetpoint.engine.search.TravelMode
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -31,9 +38,10 @@ class MeetupFlowTest {
     @get:Rule
     val compose = createComposeRule()
 
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
     @Test
     fun addsFriendsAndShowsEstimatedEtas() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
         val source = FakeData()
         var directions: PointE6? = null
         val model = MeetupViewModel(source)
@@ -50,7 +58,6 @@ class MeetupFlowTest {
                                         Text("Test start")
                                     }
                                 } else {
-                                    Text(context.getString(R.string.map_unavailable))
                                     Text(scene.venues.first().id.toString(), Modifier.testTag("map-winner"))
                                     scene.venues.forEach { venue ->
                                         TextButton(
@@ -73,46 +80,117 @@ class MeetupFlowTest {
             compose.waitForIdle()
         }
         compose.onNodeWithTag("compare-venues").performClick()
-        compose.onNodeWithText(context.getString(R.string.map_unavailable)).assertIsDisplayed()
-        compose.onNodeWithTag("venue-1").assertIsSelected()
-        compose.onNodeWithText(context.getString(R.string.longest_estimated_trip, 3)).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.friend_estimated_trip, "Dewi", 3)).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.friend_estimated_trip, "Rafi", 2)).assertIsDisplayed()
-        val headline = compose.onNodeWithText(context.getString(R.string.longest_estimated_trip, 3), useUnmergedTree = true)
-            .fetchSemanticsNode().boundsInRoot.top
-        val eta = compose.onNodeWithText(context.getString(R.string.friend_estimated_trip, "Dewi", 3), useUnmergedTree = true)
-            .fetchSemanticsNode().boundsInRoot.top
-        assertTrue(headline < eta)
-        val first = compose.onNodeWithTag("venue-1").fetchSemanticsNode().boundsInRoot.top
-        val second = compose.onNodeWithTag("venue-2").fetchSemanticsNode().boundsInRoot.top
-        assertTrue(first < second)
+
+        // The engine ranks venue 5 first even though its longest trip is longer: the UI must not re-sort.
+        compose.onNodeWithTag("venue-5").assertIsSelected()
+        compose.onNodeWithTag("map-winner").assertTextEquals("5")
+        assertTrue(top("venue-5") < top("venue-2"))
+        assertCard(5, longest = 121, dewi = 121, rafi = 2, warning = true)
+        assertCard(2, longest = 6, dewi = 6, rafi = 2, warning = false)
 
         compose.onNodeWithTag("pin-2").performClick()
         compose.onNodeWithTag("venue-2").assertIsSelected()
-        compose.onNodeWithText("1").assertIsDisplayed()
-        compose.onNodeWithTag("venue-1").performClick()
-        compose.onNodeWithTag("venue-1").assertIsSelected()
+        compose.onNodeWithTag("map-winner").assertTextEquals("5")
+        compose.onNodeWithTag("venue-5").performClick()
+        compose.onNodeWithTag("venue-5").assertIsSelected()
         compose.onNodeWithTag("pin-2").performClick()
         compose.onNodeWithTag("directions").performClick()
         compose.runOnIdle { assertEquals(source.cafe.venue.point, directions) }
 
         compose.onNodeWithTag("category-picker").performClick()
         compose.onNodeWithTag("category-CAFE").performClick()
-        compose.onNodeWithTag("venue-1").assertDoesNotExist()
+        compose.onNodeWithTag("venue-5").assertDoesNotExist()
+        compose.onNodeWithTag("pin-5").assertDoesNotExist()
         compose.onNodeWithTag("venue-2").assertIsSelected()
-        compose.onNodeWithText("2").assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.map_unavailable)).assertIsDisplayed()
+        compose.onNodeWithTag("map-winner").assertTextEquals("2")
     }
+
+    @Test
+    fun cardsStayUsableWhenMapFailsToLoad() {
+        val source = FakeData()
+        var directions: PointE6? = null
+        val model = MeetupViewModel(source)
+        compose.setContent {
+            MaterialTheme {
+                MeetupScreen(
+                    model,
+                    requestLocation = model::locationDenied,
+                    openDirections = { directions = it },
+                    mapContent = { scene, tapMap, selectVenue ->
+                        MeetupMap(scene, tapMap, selectVenue, styleUrl = "https://127.0.0.1:9/style.json")
+                    },
+                )
+            }
+        }
+        compose.runOnIdle {
+            model.selectArea(City.BANDUNG)
+            for (name in listOf("Dewi", "Rafi")) {
+                model.openAddFriend()
+                model.setName(name)
+                model.tapMap(source.start)
+                model.addFriend()
+            }
+            model.showResults()
+        }
+        val unavailable = context.getString(R.string.map_unavailable)
+        compose.waitUntil(15_000) {
+            compose.onAllNodesWithTextCount(unavailable) > 0
+        }
+        compose.onNodeWithText(unavailable).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.map_attribution)).assertIsDisplayed()
+        compose.onNodeWithTag("venue-2").performClick()
+        compose.onNodeWithTag("venue-2").assertIsSelected()
+        compose.onNodeWithTag("directions").performClick()
+        compose.runOnIdle { assertEquals(source.cafe.venue.point, directions) }
+        compose.onNodeWithTag("category-picker").performClick()
+        compose.onNodeWithTag("category-CAFE").performClick()
+        compose.onNodeWithTag("venue-5").assertDoesNotExist()
+        compose.onNodeWithTag("venue-2").assertIsSelected()
+    }
+
+    @Test
+    fun findsLocalPlaceBeforeGeocoderAndRejectsOtherAreaStarts() = runBlocking {
+        val container = AppContainer(context)
+        val lookup = container.lookup(City.BANDUNG, "Stasiun Bandung")
+        assertNull(lookup.notice)
+        assertTrue(lookup.options.isNotEmpty())
+        assertTrue(lookup.options.all { City.BANDUNG.contains(it.point) })
+        val jakarta = PointE6(-6_175_400, 106_827_100)
+        assertNull(container.snap(City.BANDUNG, jakarta, TravelMode.CAR))
+        assertNull(container.snap(City.BANDUNG, lookup.options.first().point, TravelMode.TRANSIT))
+        assertTrue(container.snap(City.BANDUNG, lookup.options.first().point, TravelMode.CAR) != null)
+    }
+
+    private fun top(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.top
+
+    private fun inCard(id: Long, text: String): SemanticsNodeInteraction =
+        compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag("venue-$id")), useUnmergedTree = true)
+
+    private fun assertCard(id: Long, longest: Int, dewi: Int, rafi: Int, warning: Boolean) {
+        val headline = inCard(id, context.getString(R.string.longest_estimated_trip, longest))
+        headline.assertIsDisplayed()
+        inCard(id, context.getString(R.string.friend_estimated_trip, "Dewi", dewi)).assertIsDisplayed()
+        inCard(id, context.getString(R.string.friend_estimated_trip, "Rafi", rafi)).assertIsDisplayed()
+        val name = if (id == 5L) "Warung" else "Kedai"
+        val nameTop = compose.onNode(hasText(name, substring = true) and hasAnyAncestor(hasTestTag("venue-$id")), useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot.top
+        assertTrue(headline.fetchSemanticsNode().boundsInRoot.top < nameTop)
+        val warningNode = inCard(id, context.getString(R.string.long_trip_warning))
+        if (warning) warningNode.assertIsDisplayed() else warningNode.assertDoesNotExist()
+    }
+
+    private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextCount(text: String) =
+        onAllNodes(hasText(text)).fetchSemanticsNodes().size
 
     private class FakeData : MeetupDataSource {
         val start = PointE6(-6_900_000, 107_600_000)
         val restaurant = RankedVenue(
-            Venue(1, "Warung", VenueCategory.RESTAURANT, start, 0),
-            listOf(180, 120),
+            Venue(5, "Warung", VenueCategory.RESTAURANT, start, 0),
+            listOf(7_201, 61),
         )
         val cafe = RankedVenue(
             Venue(2, "Kedai", VenueCategory.CAFE, start.copy(latitude = start.latitude + 10), 0),
-            listOf(240, 240),
+            listOf(301, 120),
         )
 
         override suspend fun lookup(city: City, query: String) = PlaceLookup(emptyList())

@@ -35,7 +35,22 @@ class PerformanceSmokeTest {
     @Test
     fun jabodetabekCafes() = measure(City.JABODETABEK, jabodetabekFriends, VenueCategory.CAFE)
 
-    private fun measure(area: City, friends: List<Origin>, category: VenueCategory? = null) {
+    /** The friend cap's memory case: eight friends plus both road start indexes held at once. */
+    @Test
+    fun jabodetabekEightFriendsWithStartIndexes() = measure(
+        City.JABODETABEK,
+        jabodetabekFriends + jabodetabekFriends.map { it.copy(mode = if (it.mode == TravelMode.CAR) TravelMode.MOTORBIKE else TravelMode.CAR) },
+        withStartIndexes = true,
+        searchBudgetMs = 2_000,
+    )
+
+    private fun measure(
+        area: City,
+        friends: List<Origin>,
+        category: VenueCategory? = null,
+        withStartIndexes: Boolean = false,
+        searchBudgetMs: Long = 1_000,
+    ) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val assetDirectory = "cities/${area.id}"
@@ -81,6 +96,12 @@ class PerformanceSmokeTest {
             val loadMs = (SystemClock.elapsedRealtimeNanos() - loadStart) / NANOS_PER_MILLISECOND
             peakManaged.accumulateAndGet(managedBytes(), ::maxOf)
             val loadedNative = Debug.getNativeHeapAllocatedSize()
+            val startIndexes = if (withStartIndexes) {
+                listOf(TravelMode.CAR, TravelMode.MOTORBIKE).map { RoadStartIndex(city.roads, it) }
+            } else {
+                emptyList()
+            }
+            peakManaged.accumulateAndGet(managedBytes(), ::maxOf)
 
             val searchStart = SystemClock.elapsedRealtimeNanos()
             val result = if (category == null) {
@@ -99,7 +120,7 @@ class PerformanceSmokeTest {
                 "$name:${nanos / NANOS_PER_MILLISECOND}"
             }
             val evidence = "area=${area.id} category=${category ?: "ALL"} assetsBytes=$assetBytes " +
-                "cityLoadMs=$loadMs fourFriendSearchMs=$searchMs " +
+                "cityLoadMs=$loadMs friends=${friends.size} searchMs=$searchMs startIndexes=${startIndexes.size} " +
                 "assetReadMs=${assetReadNanos / NANOS_PER_MILLISECOND} partLoadMs=$partLoadMs " +
                 "incrementalEngineBytes=$engineBytes " +
                 "checkedEdges=${result.checkedEdges} winner=${winner?.venue?.name} alternatives=${alternatives.size}"
@@ -111,7 +132,7 @@ class PerformanceSmokeTest {
             assertTrue(evidence, alternatives.all { center.metresTo(it.venue.point) < 1_000.0 })
             assertTrue(evidence, category == null || result.venues.all { it.venue.category == category })
             assertTrue(evidence, loadMs <= 2_000)
-            assertTrue(evidence, searchMs <= 1_000)
+            assertTrue(evidence, searchMs <= searchBudgetMs)
             assertTrue(evidence, engineBytes <= 150_000_000)
         } finally {
             sampling.set(false)

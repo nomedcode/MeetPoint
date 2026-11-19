@@ -67,6 +67,7 @@ kover {
                 classes(
                     "com.example.meetpoint.MeetupViewModel*",
                     "com.example.meetpoint.RoadStartIndex*",
+                    "com.example.meetpoint.AppContainerKt*",
                 )
             }
         }
