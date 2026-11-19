@@ -7,6 +7,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -59,11 +60,27 @@ class CityFilesTest {
         assertFails { CityFiles.read(City.BANDUNG) { ByteArrayInputStream(files.getValue(it)) } }
         assertFails { read(files + ("places.bin" to files.getValue("venues.bin"))) }
         val roads = files.getValue("roads.bin")
-        for ((offset, value) in listOf(0 to 0, 4 to 0, 16 to Int.MAX_VALUE, 16 to -1)) {
+        for ((offset, value) in listOf(0 to 0, 4 to 0)) {
             val altered = roads.copyOf()
             ByteBuffer.wrap(altered).putInt(offset, value)
             assertFails { read(files + ("roads.bin" to altered)) }
         }
+        for (count in listOf(Int.MAX_VALUE, -1)) {
+            val altered = roads.copyOf()
+            ByteBuffer.wrap(altered).putInt(24, count)
+            val failure = assertFailsWith<IllegalArgumentException> { read(files + ("roads.bin" to altered)) }
+            assertEquals("Invalid city file count: $count", failure.message)
+        }
+        val short = roads.copyOf(36)
+        ByteBuffer.wrap(short).putInt(24, 4_000_000)
+        assertFailsWith<java.io.EOFException> { read(files + ("roads.bin" to short)) }
+    }
+
+    @Test
+    fun rejectsPartsMixedAcrossGenerations() {
+        val files = write(data)
+        val other = write(data.copy(venues = data.venues.map { it.copy(name = "Different venue") }))
+        assertFails { read(files + ("venues.bin" to other.getValue("venues.bin"))) }
     }
 
     @Test
@@ -71,7 +88,7 @@ class CityFilesTest {
         val files = write(data)
         val roads = files.getValue("roads.bin").copyOf()
         // Header and three counts, then latitudes, longitudes, CSR offsets and targets.
-        ByteBuffer.wrap(roads).putInt(28 + (2 + 2 + 3) * Int.SIZE_BYTES, 99)
+        ByteBuffer.wrap(roads).putInt(36 + (2 + 2 + 3) * Int.SIZE_BYTES, 99)
         assertFails { read(files + ("roads.bin" to roads)) }
         assertFails { write(data.copy(places = listOf(Place("Missing", first, 2)))) }
         assertFails { write(data.copy(venues = listOf(Venue(0, "", VenueCategory.CAFE, first, 0)))) }
