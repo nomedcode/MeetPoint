@@ -3,6 +3,7 @@ package com.example.meetpoint.engine.data
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -93,6 +94,22 @@ class CityFilesTest {
         // Header and three counts, then 20,000 whole latitudes and half of the next one.
         val short = roads.copyOf(36 + 20_000 * Int.SIZE_BYTES + 2)
         assertFailsWith<java.io.EOFException> { read(files + ("roads.bin" to short)) }
+    }
+
+    @Test
+    fun namesAreLimitedByUtf8BytesAndMustDecodeStrictly() {
+        // 512 two-byte characters fill the byte limit exactly.
+        val longest = "é".repeat(512)
+        val decoded = read(write(data.copy(places = listOf(Place(longest, first, 0)))))
+        assertEquals(longest, decoded.places.single().name)
+        assertFails { write(data.copy(places = listOf(Place(longest + "a", first, 0)))) }
+
+        val files = write(data)
+        val places = files.getValue("places.bin").copyOf()
+        val name = "Stasiun".encodeToByteArray()
+        val start = (0..places.size - name.size).first { places.copyOfRange(it, it + name.size).contentEquals(name) }
+        places[start] = 0xFF.toByte()
+        assertFailsWith<CharacterCodingException> { read(files + ("places.bin" to places)) }
     }
 
     @Test
