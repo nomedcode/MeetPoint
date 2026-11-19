@@ -3,6 +3,7 @@ package com.example.meetpoint.engine.search
 import com.example.meetpoint.engine.data.CityData
 import com.example.meetpoint.engine.data.RoadGraph
 import com.example.meetpoint.engine.data.Venue
+import com.example.meetpoint.engine.data.VenueCategory
 import java.util.PriorityQueue
 
 enum class TravelMode { MOTORBIKE, CAR, TRANSIT }
@@ -17,11 +18,17 @@ data class RankedVenue(val venue: Venue, val perFriendCosts: List<Long>) {
     val totalTrip: Long = perFriendCosts.fold(0L, Math::addExact)
 }
 
-data class SearchResult(val venues: List<RankedVenue>, val checkedEdges: Long)
+data class SearchResult(
+    val venues: List<RankedVenue>,
+    val checkedEdges: Long,
+    val anyJointlyReachableVenue: Boolean,
+)
+
+internal fun isWithinVenueRadius(metres: Double): Boolean = metres < 1_000.0
 
 object FairSearch {
     private const val VENUE_LIMIT = 5
-    private const val VENUE_SPACING_METRES = 300
+    private val allCategories = VenueCategory.entries.toSet()
     private val venueOrder = compareBy<RankedVenue>(RankedVenue::totalTrip, { it.venue.id })
     private val frontierOrder = Comparator<Frontier> { first, second ->
         when {
@@ -31,7 +38,12 @@ object FairSearch {
         }
     }
 
-    fun rank(city: CityData, friends: List<Origin>, metric: Metric = Metric.TIME): SearchResult {
+    fun rank(
+        city: CityData,
+        friends: List<Origin>,
+        metric: Metric = Metric.TIME,
+        categories: Set<VenueCategory> = allCategories,
+    ): SearchResult {
         val roads = city.roads
         val permitted = friends.map { origin ->
             require(origin.node in 0 until roads.nodeCount) { "Origin node is outside the road graph" }
@@ -41,7 +53,7 @@ object FairSearch {
                 TravelMode.TRANSIT -> throw IllegalArgumentException("Transit search requires a transit graph")
             }
         }
-        if (friends.isEmpty() || city.venues.isEmpty()) return SearchResult(emptyList(), 0)
+        if (friends.isEmpty() || city.venues.isEmpty()) return SearchResult(emptyList(), 0, false)
 
         val firstVenue = IntArray(roads.nodeCount) { -1 }
         val nextVenue = IntArray(city.venues.size)
@@ -60,6 +72,7 @@ object FairSearch {
         val accepted = ArrayList<RankedVenue>(VENUE_LIMIT)
         val completed = ArrayList<RankedVenue>()
         var checkedEdges = 0L
+        var anyJointlyReachableVenue = false
         while (frontier.isNotEmpty() && accepted.size < VENUE_LIMIT) {
             val bucket = frontier.element().cost
             while (frontier.isNotEmpty() && frontier.element().cost == bucket) {
@@ -69,10 +82,12 @@ object FairSearch {
 
                 val first = firstVenue[node]
                 if (first != -1 && ++venueSettlements[first] == friends.size) {
+                    anyJointlyReachableVenue = true
                     val tripCosts = costs.map { it[node] }
                     var index = first
                     while (index != -1) {
-                        completed.add(RankedVenue(city.venues[index], tripCosts))
+                        val venue = city.venues[index]
+                        if (venue.category in categories) completed.add(RankedVenue(venue, tripCosts))
                         index = nextVenue[index]
                     }
                 }
@@ -94,14 +109,15 @@ object FairSearch {
             // Every venue completed in this bucket has the same longest trip.
             completed.sortWith(venueOrder)
             for (candidate in completed) {
-                if (accepted.all { it.venue.point.metresTo(candidate.venue.point) >= VENUE_SPACING_METRES }) {
+                val center = accepted.firstOrNull()?.venue?.point
+                if (center == null || isWithinVenueRadius(center.metresTo(candidate.venue.point))) {
                     accepted.add(candidate)
                     if (accepted.size == VENUE_LIMIT) break
                 }
             }
             completed.clear()
         }
-        return SearchResult(accepted, checkedEdges)
+        return SearchResult(accepted, checkedEdges, anyJointlyReachableVenue)
     }
 
     private data class Frontier(val cost: Long, val friend: Int, val node: Int)

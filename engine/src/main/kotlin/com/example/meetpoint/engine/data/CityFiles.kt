@@ -134,18 +134,34 @@ object CityFiles {
         readInt().also { require(it in 0..maximum) { "Invalid city file count: $it" } }
 
     private fun DataInputStream.ints(count: Int): IntArray {
-        // Grow only as the stream delivers data, so a short file cannot allocate its declared size.
         // Decode whole chunks: one readInt per value costs four synchronized byte reads on Android.
         val chunk = minOf(count, READ_CHUNK_INTS)
         val bytes = ByteArray(chunk * Int.SIZE_BYTES)
-        var values = IntArray(chunk)
-        var filled = 0
-        while (filled < count) {
-            val length = minOf(count - filled, READ_CHUNK_INTS)
+        fun readChunk(length: Int): IntArray {
             readFully(bytes, 0, length * Int.SIZE_BYTES)
-            if (filled + length > values.size) values = values.copyOf(minOf(count, values.size * 2))
-            ByteBuffer.wrap(bytes).asIntBuffer().get(values, filled, length)
-            filled += length
+            return IntArray(length) { index ->
+                val start = index * Int.SIZE_BYTES
+                ((bytes[start].toInt() and 0xff) shl 24) or
+                    ((bytes[start + 1].toInt() and 0xff) shl 16) or
+                    ((bytes[start + 2].toInt() and 0xff) shl 8) or
+                    (bytes[start + 3].toInt() and 0xff)
+            }
+        }
+
+        if (count <= chunk) return readChunk(count)
+        // Allocate as bytes arrive, then join once. A truncated file cannot allocate its declared size.
+        val chunks = ArrayList<IntArray>()
+        var remaining = count
+        while (remaining > 0) {
+            val values = readChunk(minOf(remaining, chunk))
+            chunks.add(values)
+            remaining -= values.size
+        }
+        val values = IntArray(count)
+        var offset = 0
+        for (block in chunks) {
+            block.copyInto(values, offset)
+            offset += block.size
         }
         return values
     }

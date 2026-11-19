@@ -3,10 +3,12 @@ package com.example.meetpoint
 import android.os.Bundle
 import android.os.Debug
 import android.os.SystemClock
+import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.meetpoint.engine.data.City
 import com.example.meetpoint.engine.data.CityFiles
+import com.example.meetpoint.engine.data.VenueCategory
 import com.example.meetpoint.engine.search.FairSearch
 import com.example.meetpoint.engine.search.Origin
 import com.example.meetpoint.engine.search.TravelMode
@@ -22,20 +24,26 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class PerformanceSmokeTest {
     @Test
-    fun loadsCityAndRanksFourFriendsWithinDemoBudgets() {
+    fun bandungAllCategories() = measure(City.BANDUNG, bandungFriends)
+
+    @Test
+    fun bandungCafes() = measure(City.BANDUNG, bandungFriends, VenueCategory.CAFE)
+
+    @Test
+    fun jabodetabekAllCategories() = measure(City.JABODETABEK, jabodetabekFriends)
+
+    @Test
+    fun jabodetabekCafes() = measure(City.JABODETABEK, jabodetabekFriends, VenueCategory.CAFE)
+
+    private fun measure(area: City, friends: List<Origin>, category: VenueCategory? = null) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
-        val assetDirectory = "cities/jabodetabek"
+        val assetDirectory = "cities/${area.id}"
         val assetBytes = ZipFile(context.applicationInfo.sourceDir).use { apk ->
             listOf("roads.bin", "venues.bin", "places.bin").sumOf { name ->
                 checkNotNull(apk.getEntry("assets/$assetDirectory/$name")).size
             }
         }
-        val friends = listOf(
-            Origin(786_967, TravelMode.CAR), Origin(543_091, TravelMode.MOTORBIKE),
-            Origin(551_647, TravelMode.CAR), Origin(324_823, TravelMode.MOTORBIKE),
-        )
-
         Runtime.getRuntime().gc()
         val initialManaged = managedBytes()
         val initialNative = Debug.getNativeHeapAllocatedSize()
@@ -49,8 +57,10 @@ class PerformanceSmokeTest {
         }
         try {
             var assetReadNanos = 0L
+            val partLoadNanos = linkedMapOf<String, Long>()
             val loadStart = SystemClock.elapsedRealtimeNanos()
-            val city = CityFiles.read(City.JABODETABEK) { name ->
+            val city = CityFiles.read(area) { name ->
+                val partStart = SystemClock.elapsedRealtimeNanos()
                 val asset = context.assets.open("$assetDirectory/$name")
                 object : FilterInputStream(asset) {
                     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
@@ -61,6 +71,11 @@ class PerformanceSmokeTest {
                             assetReadNanos += SystemClock.elapsedRealtimeNanos() - start
                         }
                     }
+
+                    override fun close() {
+                        super.close()
+                        partLoadNanos[name] = SystemClock.elapsedRealtimeNanos() - partStart
+                    }
                 }
             }
             val loadMs = (SystemClock.elapsedRealtimeNanos() - loadStart) / NANOS_PER_MILLISECOND
@@ -68,17 +83,33 @@ class PerformanceSmokeTest {
             val loadedNative = Debug.getNativeHeapAllocatedSize()
 
             val searchStart = SystemClock.elapsedRealtimeNanos()
-            val result = FairSearch.rank(city, friends)
+            val result = if (category == null) {
+                FairSearch.rank(city, friends)
+            } else {
+                FairSearch.rank(city, friends, categories = setOf(category))
+            }
             val searchMs = (SystemClock.elapsedRealtimeNanos() - searchStart) / NANOS_PER_MILLISECOND
             peakManaged.accumulateAndGet(managedBytes(), ::maxOf)
             val nativeDelta = (maxOf(loadedNative, Debug.getNativeHeapAllocatedSize()) - initialNative)
                 .coerceAtLeast(0)
             val engineBytes = peakManaged.get() - initialManaged + nativeDelta
-            val evidence = "assetsBytes=$assetBytes cityLoadMs=$loadMs fourFriendSearchMs=$searchMs " +
-                "assetReadMs=${assetReadNanos / NANOS_PER_MILLISECOND} incrementalEngineBytes=$engineBytes " +
-                "checkedEdges=${result.checkedEdges} venues=${result.venues.size}"
+            val winner = result.venues.firstOrNull()
+            val alternatives = result.venues.drop(1)
+            val partLoadMs = partLoadNanos.entries.joinToString(",") { (name, nanos) ->
+                "$name:${nanos / NANOS_PER_MILLISECOND}"
+            }
+            val evidence = "area=${area.id} category=${category ?: "ALL"} assetsBytes=$assetBytes " +
+                "cityLoadMs=$loadMs fourFriendSearchMs=$searchMs " +
+                "assetReadMs=${assetReadNanos / NANOS_PER_MILLISECOND} partLoadMs=$partLoadMs " +
+                "incrementalEngineBytes=$engineBytes " +
+                "checkedEdges=${result.checkedEdges} winner=${winner?.venue?.name} alternatives=${alternatives.size}"
             instrumentation.sendStatus(0, Bundle().apply { putString("stream", "\n$evidence\n") })
-            assertTrue(evidence, result.venues.size == 5)
+            Log.i("MeetPointPerformance", evidence)
+            assertTrue(evidence, result.anyJointlyReachableVenue)
+            val center = checkNotNull(winner) { evidence }.venue.point
+            assertTrue(evidence, alternatives.size <= 4)
+            assertTrue(evidence, alternatives.all { center.metresTo(it.venue.point) < 1_000.0 })
+            assertTrue(evidence, category == null || result.venues.all { it.venue.category == category })
             assertTrue(evidence, loadMs <= 2_000)
             assertTrue(evidence, searchMs <= 1_000)
             assertTrue(evidence, engineBytes <= 150_000_000)
@@ -92,5 +123,13 @@ class PerformanceSmokeTest {
 
     private companion object {
         const val NANOS_PER_MILLISECOND = 1_000_000.0
+        val bandungFriends = listOf(
+            Origin(1_592, TravelMode.MOTORBIKE), Origin(186_076, TravelMode.CAR),
+            Origin(169_258, TravelMode.MOTORBIKE), Origin(25_159, TravelMode.CAR),
+        )
+        val jabodetabekFriends = listOf(
+            Origin(786_967, TravelMode.CAR), Origin(543_091, TravelMode.MOTORBIKE),
+            Origin(551_647, TravelMode.CAR), Origin(324_823, TravelMode.MOTORBIKE),
+        )
     }
 }

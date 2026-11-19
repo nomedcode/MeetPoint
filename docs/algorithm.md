@@ -1,6 +1,6 @@
 # MeetPoint algorithm
 
-## Jabodetabek road data
+## Road data for Bandung and Jabodetabek
 
 The assets use Geofabrik's dated Java extract `java-261118.osm.pbf` (899,693,038 bytes).
 Its PBF header gives a replication timestamp of **2026-11-18 21:21:02 UTC**. The
@@ -12,11 +12,13 @@ The source is © OpenStreetMap contributors under the ODbL.
 [Publisher checksum](https://download.geofabrik.de/asia/indonesia/java-261118.osm.pbf.md5) ·
 [OpenStreetMap copyright and license](https://www.openstreetmap.org/copyright)
 
-The pipeline cuts Jabodetabek to the inclusive rectangle 6.82° S to 5.90° S and
-106.40° E to 107.25° E. A way contributes edges between consecutive in-bounds
-nodes. An outside or missing node breaks the chain. There are 862,305 graph nodes,
-2,132,153 directed edges, 7,818 named venues, and 65,213 searchable places in the
-generated asset set.
+The pipeline cuts each area to an inclusive rectangle. A way contributes edges
+between consecutive in-bounds nodes. An outside or missing node breaks the chain.
+
+| Area | Bounds | Graph nodes | Directed edges | Named venues | Searchable places |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Bandung | 7.15° S to 6.72° S, 107.35° E to 107.95° E | 206,799 | 496,599 | 2,209 | 14,868 |
+| Jabodetabek | 6.82° S to 5.90° S, 106.40° E to 107.25° E | 862,305 | 2,132,153 | 7,918 | 65,213 |
 
 The importer handles named points, complete ways, and multipolygons with locally
 available outer ways. Places and venues snap to the closest eligible road node
@@ -77,6 +79,7 @@ median of Google duration divided by the initial MeetPoint duration was 1.4434.
 The pipeline uses that value rounded to two decimals. Rerunning the same pairs
 reduced their median absolute time error from 429 s to 183 s. The multiplier
 also applies to motorbikes. The calibration sample measured car travel.
+Bandung uses the same multiplier as an assumption.
 
 ## Regenerate the assets
 
@@ -86,19 +89,25 @@ copies from that input.
 
 ```powershell
 Get-FileHash -LiteralPath 'data\raw\java-261118.osm.pbf' -Algorithm SHA256
-.\gradlew.bat :pipeline:installDist
+.\gradlew.bat :pipeline:installDist --max-workers=1
 $env:JAVA_OPTS = '-Xmx6g'
-.\pipeline\build\install\pipeline\bin\pipeline.bat roads --city jabodetabek --pbf data\raw\java-261118.osm.pbf --out app\src\main\assets\cities\jabodetabek
-.\pipeline\build\install\pipeline\bin\pipeline.bat roads --city jabodetabek --pbf data\raw\java-261118.osm.pbf --out pipeline\build\tmp\asset-repro
+foreach ($city in 'bandung', 'jabodetabek') {
+    .\pipeline\build\install\pipeline\bin\pipeline.bat roads --city $city --pbf data\raw\java-261118.osm.pbf --out "app\src\main\assets\cities\$city"
+    .\pipeline\build\install\pipeline\bin\pipeline.bat roads --city $city --pbf data\raw\java-261118.osm.pbf --out "pipeline\build\tmp\asset-repro\$city"
+}
 ```
 
-The two copies matched on SHA-256 for all three files.
+All six packaged asset files matched both independently generated staging sets
+by SHA-256.
 
 | Asset | Size (bytes) | SHA-256 |
 | --- | ---: | --- |
-| `roads.bin` | 69,549,184 | `5DB0C25A1BBE674856012F7D98D339B5F863B621E6B01AAE4A28A5E6AF10CEB6` |
-| `venues.bin` | 314,873 | `C3360F23C82382692ADAB361D490A8977D90E09C8AFC541428B4DA3A31D96A1C` |
-| `places.bin` | 2,151,138 | `8C13B14BE92B378750D7939C7CF04A912EDF7246A1873E7730FEED3F403B0586` |
+| `bandung/roads.bin` | 17,150,776 | `82333A5DEDA00CEDE6A0334395B80897397694176FA1B3CD0151F0ACE0E0D31D` |
+| `bandung/venues.bin` | 85,291 | `3DD96A1627E0218DBF207FA8428E388ECE335F8A9E588EDC9E6B44B417BF29A3` |
+| `bandung/places.bin` | 470,164 | `033B2FC1BCA44528DFFEA2848B7B05E21107F294B40E958984EF1F0E6C3C1741` |
+| `jabodetabek/roads.bin` | 69,549,184 | `7D9C0338D2C287E144C06652338D1C201255DCCF2E587FEF123C9B64E36AC007` |
+| `jabodetabek/venues.bin` | 318,869 | `CB1A5F7D6A0A9C4CFB5963B6BFEC5DBC7E47E300753B0E912DCD4062A611C52A` |
+| `jabodetabek/places.bin` | 2,151,138 | `6E96320AB1C283A94E7EFD0298F9BEC8525CD73287286C6DD24F520412E2CDFB` |
 
 The CLI stages a complete set inside the output directory and requires atomic
 file replacement. If a failed rollback leaves `.meetpoint-staging`, it contains
@@ -120,10 +129,13 @@ friend. Transit search will use the transit graph once it is available.
 
 Run one Dijkstra search per friend through a shared min-heap ordered by cost,
 friend index, and node. A venue's longest trip becomes final when the last friend
-settles its snapped node. Finish the whole cost bucket, then sort its newly
-eligible venues by total trip cost and stable venue ID. Accept each candidate if
-its venue coordinates are at least 300 m from every venue already chosen. Stop
-after accepting the fifth venue from a complete bucket, or when the heap is empty.
+settles its snapped node. Track whether any venue is jointly reachable so callers
+can distinguish a category miss from a routing miss. Finish the whole cost bucket,
+then sort its newly eligible category matches by total trip cost and stable venue ID.
+The first match wins. An alternative qualifies when its venue coordinates are
+strictly less than 1,000 m from the winner's venue coordinates. The search compares
+unrounded great-circle distances and allows same-block alternatives. Stop after
+accepting four alternatives from a complete bucket, or when the heap is empty.
 
 The engine counts each permitted directed edge evaluated for one friend. A stale
 heap entry contributes zero. The last bucket counts its permitted evaluations,
@@ -134,7 +146,7 @@ With `k` friends and `N` road nodes, the label arrays use `O(kN)` space. The
 venue index uses `O(N + V)` for `V` venues. For `R` evaluated edges, `Q` inserted
 heap entries, and a maximum heap size of `H`, the search spends
 `O(kN + V + R + Q log(H + 1))` time before sorting completed venue buckets.
-Spacing adds at most five great-circle comparisons per candidate.
+The radius adds at most one great-circle comparison per candidate.
 
 ### Jakarta reference check
 
@@ -153,10 +165,31 @@ Jabodetabek asset and four car trips in distance mode. [Reel caption](https://im
 
 The winner is A&W, 69 m from Plaza Semanggi. The four trips are 11,915 m,
 8,651 m, 11,370 m, and 11,770 m. The longest trip is **11,915 m** and the search
-evaluates **462,084** permitted edges. This is within the original 2 km and
-8–12 km fixture limits. Starting at the departure curb produces the same winner
-with a **12,063 m** longest trip. The extra 293 m on the Halim leg is the
-one-way departure loop before the main parking exit.
+evaluates **429,189** permitted edges. This is within the original 2 km and
+8–12 km fixture limits. Starting at the departure curb adds 293 m to the Halim
+trip to A&W, making that trip 12,063 m. In the regenerated venue set, the curb
+fixture instead ranks The Rosemary first with a **12,039 m** longest trip.
+[A&W map](https://www.openstreetmap.org/node/6953845885) ·
+[The Rosemary map](https://www.openstreetmap.org/node/6883918985)
+
+### Bandung reference check
+
+The Bandung fixture uses four car trips in distance mode. The ITB campus-center
+snap reaches three nodes by car, so the fixture uses the connected ITB Ganesha A
+road approach. The station uses its north entrance and both malls use their
+mapped venue coordinates.
+
+| Fixture | Coordinates | Snapped road node |
+| --- | --- | ---: |
+| ITB Ganesha A | -6.893348, 107.609567 | 1,592 |
+| Pintu Utara Stasiun Bandung | -6.912681, 107.602582 | 186,076 |
+| [Trans Studio Mall](https://www.openstreetmap.org/way/154204393) | -6.925637, 107.636612 | 169,258 |
+| [Mall Festival Citylink](https://www.openstreetmap.org/way/608601118) | -6.929626, 107.586398 | 25,159 |
+
+Food Court Alun-Alun Bandung wins at -6.921225, 107.606369. The four trips are
+4,148 m, 3,029 m, 4,062 m, and 3,807 m. The longest trip is **4,148 m** and the
+search evaluates **43,440** permitted edges. An independent shortest-path search
+reproduced both areas' golden results. [Venue map](https://www.openstreetmap.org/node/11991070320)
 
 ### Android road-search baseline
 
@@ -207,3 +240,46 @@ of the first series. Its asset read took a normal 327 ms. Another process was
 active on the host at that time, so host contention is the likely cause, but
 this is unconfirmed. The next 10 consecutive runs took 1,320–1,459 ms. Asset
 reads took 303–347 ms in every run.
+
+### Two-area Android smoke checks
+
+Task 3b used the API 36 x86-64 Pixel_7 emulator with a 3,072 MB override, 3,047,928 kB
+of guest RAM, and a 192 MB managed heap growth limit. Each area ran separately.
+Each filter loaded its own city data. Within an area, the all-category case ran
+first and the café case followed in the same process. Peak incremental memory
+uses the same 5 ms sampling method as the baseline. The first measurements
+preceded the road decoder update.
+
+| Area | Filter | Asset bytes | Load (ms) | Search (ms) | Peak engine memory (MB) | Winner | Alternatives |
+| --- | --- | ---: | ---: | ---: | ---: | --- | ---: |
+| Bandung | All | 17,706,231 | 1,327–1,362 | 182–194 | 27.0 | Eatalia | 4 |
+| Bandung | Café | 17,706,231 | 468–492 | 53–57 | 31.9–32.0 | Korner | 4 |
+| Jabodetabek | All | 72,019,191 | **2,466–4,595** | 492–652 | 112.4–112.5 | Cuppa Coffee | 4 |
+| Jabodetabek | Café | 72,019,191 | 1,473–1,937 | 331–472 | 112.7–113.8 | Cuppa Coffee | 4 |
+
+Every search met the 1 s and 150 MB budgets. The Bandung loads and the Jabodetabek
+café loads met the 2 s budget. The first Jabodetabek load missed it in all four
+runs, including the run immediately after a cold emulator boot. In the last
+run, the first load took 2,487 ms, of which 1,982 ms was spent opening, reading,
+decoding, and validating `roads.bin`. APK reads across all three files took
+517 ms within that total.
+
+#### Decoder update and final checks
+
+The decoder now reads each road array in 16,384-integer chunks, reuses the byte
+buffer within an array, and decodes each chunk directly as big-endian integers.
+After every chunk has arrived, it copies the chunks into the final array once.
+This cuts cumulative primitive-array copying for Jabodetabek by about 51 MB.
+The binary format and validation rules stay the same.
+
+An initial connected check with the new decoder took 2,611 ms for Jabodetabek's
+first load. After installing the APKs once and letting installation settle,
+the same test passed in two fresh app processes at 1,835 ms and 1,871 ms.
+The final Gradle connected runs then passed separately for both areas.
+
+| Area | Filter | Load (ms) | Search (ms) | Peak engine memory (MB) | Alternatives |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Bandung | All | 1,199 | 193 | 28.2 | 4 |
+| Bandung | Café | 361 | 60 | 27.5 | 4 |
+| Jabodetabek | All | 1,903 | 505 | 112.4 | 4 |
+| Jabodetabek | Café | 1,213 | 342 | 112.8 | 4 |

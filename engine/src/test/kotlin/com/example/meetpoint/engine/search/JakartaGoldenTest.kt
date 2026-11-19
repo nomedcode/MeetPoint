@@ -54,20 +54,25 @@ class JakartaGoldenTest {
         val winner = assertNotNull(result.venues.firstOrNull())
         val fromPlaza = plaza.point.metresTo(winner.venue.point)
         val evidence = "${winner.venue.name} (asset venue ${winner.venue.id}, road node ${winner.venue.node}), " +
-            "${fromPlaza.toInt()} m from Plaza Semanggi, " +
-            "trips ${winner.perFriendCosts} m, ${result.checkedEdges} edge evaluations"
+            "${winner.venue.point}, ${fromPlaza.toInt()} m from Plaza Semanggi, " +
+            "trips ${winner.perFriendCosts} m, longest ${winner.longestTrip} m, ${result.checkedEdges} edge evaluations"
         println(evidence)
         assertTrue(fromPlaza <= 2_000, evidence)
         assertTrue(winner.longestTrip in 8_000L..12_000L, evidence)
+        assertEquals(6_953_845_885L * 4, winner.venue.id, evidence)
+        assertEquals(11_915L, winner.longestTrip, evidence)
 
         // The car park and the departure curb join the same one-way loop at different points.
-        val curb = FairSearch.rank(city, sharedOrigins + halimCurb, Metric.DISTANCE).venues.first()
+        val curbRanked = FairSearch.rank(city, sharedOrigins + halimCurb, Metric.DISTANCE).venues
+        val curb = curbRanked.first()
         println(
             "Halim departure curb sensitivity: ${curb.venue.name} (asset venue ${curb.venue.id}), " +
                 "${curb.perFriendCosts} m, longest trip ${curb.longestTrip} m",
         )
-        assertEquals(winner.venue.id, curb.venue.id)
-        assertTrue(curb.perFriendCosts.last() > winner.perFriendCosts.last())
+        assertEquals(6_883_918_985L * 4, curb.venue.id)
+        assertEquals(12_039L, curb.longestTrip)
+        val parkingWinnerFromCurb = curbRanked.single { it.venue.id == winner.venue.id }
+        assertEquals(12_063L, parkingWinnerFromCurb.perFriendCosts.last())
     }
 
     private data class Landmark(val name: String, val osm: String, val point: PointE6, val roadNode: Int)

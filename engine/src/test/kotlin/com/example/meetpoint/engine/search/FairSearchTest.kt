@@ -10,6 +10,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class FairSearchTest {
@@ -37,19 +38,59 @@ class FairSearchTest {
     }
 
     @Test
-    fun continuesPastRejectedNearbyVenue() {
-        val origin = PointE6(-6_230_000, 106_800_000)
-        val justInside = origin.copy(latitude = origin.latitude + 2_690)
-        val justOutside = origin.copy(latitude = origin.latitude + 2_710)
-        assertTrue(origin.metresTo(justInside) < 300)
-        assertTrue(origin.metresTo(justOutside) > 300)
+    fun selectsFirstCategoryMatchAndContinuesPastOutOfRadiusMatch() {
+        val center = PointE6(-6_200_000, 106_800_000)
+        val outside = center.copy(latitude = center.latitude + 10_000)
         val venues = listOf(
-            venue(1, 2, origin), venue(2, 2, justInside), venue(3, 2, justOutside),
-            venue(4, 3), venue(5, 4), venue(6, 5),
+            venue(1, 1, outside, VenueCategory.MALL),
+            venue(2, 2, center),
+            venue(3, 3, outside),
+            venue(4, 4, center.copy(latitude = center.latitude - 1_000)),
         )
-        val roads = (2..5).flatMap { node -> listOf(Road(0, node, node), Road(1, node, node)) }
-        val result = FairSearch.rank(city(6, roads, venues), listOf(car(0), car(1)))
+        val roads = (1..4).map { Road(0, it, it) }
+        val world = city(5, roads, venues)
+        val friends = listOf(car(0))
+        assertEquals(listOf(1L, 3L), FairSearch.rank(world, friends).venues.map { it.venue.id })
+        val result = FairSearch.rank(world, friends, categories = setOf(VenueCategory.CAFE))
+        assertTrue(result.anyJointlyReachableVenue)
+        assertEquals(listOf(2L, 4L), result.venues.map { it.venue.id })
+    }
+
+    @Test
+    fun excludesExactRadiusAndUsesVenueCoordinates() {
+        assertTrue(isWithinVenueRadius(Math.nextDown(1_000.0)))
+        assertFalse(isWithinVenueRadius(1_000.0))
+        assertFalse(isWithinVenueRadius(Math.nextUp(1_000.0)))
+        val center = PointE6(-6_200_000, 106_800_000)
+        val justInside = center.copy(latitude = center.latitude + 8_993)
+        val justOutside = center.copy(latitude = center.latitude + 8_994)
+        val oppositeSide = center.copy(latitude = center.latitude - 8_993)
+        assertTrue(center.metresTo(justInside) in 999.5..<1_000.0)
+        assertTrue(center.metresTo(justOutside) in 1_000.0..<1_000.5)
+        assertTrue(justInside.metresTo(oppositeSide) > 1_000.0)
+        val venues = listOf(
+            venue(1, 1, center), venue(2, 1, justOutside), venue(3, 1, justInside),
+            venue(4, 1, center.copy(latitude = center.latitude + 10)),
+            venue(5, 1, oppositeSide), venue(6, 1, center.copy(longitude = center.longitude + 20)),
+        )
+        val result = FairSearch.rank(city(2, listOf(Road(0, 1, 1)), venues), listOf(car(0)))
         assertEquals(listOf(1L, 3L, 4L, 5L, 6L), result.venues.map { it.venue.id })
+    }
+
+    @Test
+    fun returnsWinnerAloneAndDistinguishesCategoryMiss() {
+        val center = PointE6(-6_200_000, 106_800_000)
+        val venues = listOf(venue(1, 1, center), venue(2, 1, center.copy(latitude = -6_180_000)))
+        val world = city(2, listOf(Road(0, 1, 1)), venues)
+        val friends = listOf(car(0))
+        val all = FairSearch.rank(world, friends)
+        assertTrue(all.anyJointlyReachableVenue)
+        assertEquals(1L, all.venues.single().venue.id)
+        for (categories in listOf(setOf(VenueCategory.MALL), emptySet())) {
+            val miss = FairSearch.rank(world, friends, categories = categories)
+            assertTrue(miss.anyJointlyReachableVenue)
+            assertTrue(miss.venues.isEmpty())
+        }
     }
 
     @Test
@@ -57,6 +98,7 @@ class FairSearchTest {
         val roads = listOf(Road(0, 2, 1), Road(2, 1, 1), Road(1, 3, 1))
         val result = FairSearch.rank(city(4, roads, listOf(venue(1, 2))), listOf(car(0), car(1)))
         assertTrue(result.venues.isEmpty())
+        assertFalse(result.anyJointlyReachableVenue)
         assertEquals(4L, result.checkedEdges)
     }
 
@@ -133,15 +175,25 @@ class FairSearchTest {
             }
             val venues = (1..12).map { id ->
                 val point = PointE6(-6_200_000 + random.nextInt(15) * 1_550, 106_800_000)
-                venue(id, random.nextInt(size), point)
+                venue(id, random.nextInt(size), point, VenueCategory.entries.random(random))
             }.shuffled(random)
             val friends = (1..random.nextInt(1, 5)).map {
                 Origin(random.nextInt(size), if (random.nextBoolean()) TravelMode.CAR else TravelMode.MOTORBIKE)
             }
             for (metric in Metric.entries) {
-                val expected = oracle(size, roads, venues, friends, metric)
-                val actual = FairSearch.rank(city(size, roads, venues), friends, metric)
-                assertEquals(expected, actual.venues.map { it.venue.id to it.perFriendCosts }, "fixture $iteration, $metric")
+                val ranked = oracle(size, roads, venues, friends, metric)
+                for (categories in listOf(VenueCategory.entries.toSet(), setOf(VenueCategory.CAFE), emptySet())) {
+                    val matching = ranked.filter { it.first.category in categories }
+                    val winner = matching.firstOrNull()?.first
+                    val expected = matching
+                        .filter { (venue) -> winner != null && venue.point.metresTo(winner.point) < 1_000.0 }
+                        .take(5)
+                        .map { (venue, trips) -> venue.id to trips }
+                    val actual = FairSearch.rank(city(size, roads, venues), friends, metric, categories)
+                    val fixture = "fixture $iteration, $metric, $categories"
+                    assertEquals(ranked.isNotEmpty(), actual.anyJointlyReachableVenue, fixture)
+                    assertEquals(expected, actual.venues.map { it.venue.id to it.perFriendCosts }, fixture)
+                }
             }
         }
     }
@@ -152,7 +204,7 @@ class FairSearchTest {
         venues: List<Venue>,
         friends: List<Origin>,
         metric: Metric,
-    ): List<Pair<Long, List<Long>>> {
+    ): List<Pair<Venue, List<Long>>> {
         val infinity = Long.MAX_VALUE / 4
         val costs = friends.map { friend ->
             val matrix = Array(size) { from -> LongArray(size) { to -> if (from == to) 0 else infinity } }
@@ -171,15 +223,9 @@ class FairSearchTest {
             }
             matrix[friend.node]
         }
-        val ordered = venues.map { venue -> venue to costs.map { it[venue.node] } }
+        return venues.map { venue -> venue to costs.map { it[venue.node] } }
             .filter { (_, trips) -> infinity !in trips }
             .sortedWith(compareBy({ it.second.max() }, { it.second.sum() }, { it.first.id }))
-        val accepted = mutableListOf<Pair<Venue, List<Long>>>()
-        for (candidate in ordered) {
-            if (accepted.all { candidate.first.point.metresTo(it.first.point) >= 300 }) accepted.add(candidate)
-            if (accepted.size == 5) break
-        }
-        return accepted.map { it.first.id to it.second }
     }
 
     private fun city(size: Int, roads: List<Road>, venues: List<Venue>): CityData {
@@ -202,8 +248,9 @@ class FairSearchTest {
     private fun venue(
         id: Int,
         node: Int,
-        point: PointE6 = PointE6(-6_210_000, 106_800_000 + id * 5_000),
-    ): Venue = Venue(id.toLong(), "Venue $id", VenueCategory.CAFE, point, node)
+        point: PointE6 = PointE6(-6_210_000, 106_800_000 + id * 500),
+        category: VenueCategory = VenueCategory.CAFE,
+    ): Venue = Venue(id.toLong(), "Venue $id", category, point, node)
 
     private fun car(node: Int): Origin = Origin(node, TravelMode.CAR)
 
