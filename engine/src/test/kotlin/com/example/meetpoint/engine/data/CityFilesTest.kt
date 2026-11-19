@@ -56,6 +56,17 @@ class CityFilesTest {
     }
 
     @Test
+    fun roundTripsBarAndPubWithStableExistingCategoryIds() {
+        val legacyCategories = listOf("MALL", "CAFE", "RESTAURANT", "FAST_FOOD", "FOOD_COURT")
+        assertEquals(legacyCategories, VenueCategory.entries.take(legacyCategories.size).map { it.name })
+        val venues = listOf(
+            Venue(13, "Bar", VenueCategory.valueOf("BAR"), first, 0),
+            Venue(14, "Pub", VenueCategory.valueOf("PUB"), second, 1),
+        )
+        assertEquals(venues, read(write(data.copy(venues = venues))).venues)
+    }
+
+    @Test
     fun rejectsWrongCityPartVersionAndOversizedCount() {
         val files = write(data)
         assertFails { CityFiles.read(City.BANDUNG) { ByteArrayInputStream(files.getValue(it)) } }

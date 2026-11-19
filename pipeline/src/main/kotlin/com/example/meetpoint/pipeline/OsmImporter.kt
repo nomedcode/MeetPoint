@@ -232,6 +232,8 @@ private class CityBuilder(private val city: City, private val congestion: Double
             tags["amenity"] == "restaurant" -> VenueCategory.RESTAURANT
             tags["amenity"] == "fast_food" -> VenueCategory.FAST_FOOD
             tags["amenity"] == "food_court" -> VenueCategory.FOOD_COURT
+            tags["amenity"] == "bar" -> VenueCategory.BAR
+            tags["amenity"] == "pub" -> VenueCategory.PUB
             else -> null
         }
         if (category == null && placeKeys.none(tags::containsKey) && tags["railway"] !in stationTags) return

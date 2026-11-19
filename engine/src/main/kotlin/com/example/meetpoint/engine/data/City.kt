@@ -41,7 +41,7 @@ data class PointE6(val latitude: Int, val longitude: Int) {
     }
 }
 
-enum class VenueCategory { MALL, CAFE, RESTAURANT, FAST_FOOD, FOOD_COURT }
+enum class VenueCategory { MALL, CAFE, RESTAURANT, FAST_FOOD, FOOD_COURT, BAR, PUB }
 
 data class Venue(val id: Long, val name: String, val category: VenueCategory, val point: PointE6, val node: Int)
 

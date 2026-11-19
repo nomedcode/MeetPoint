@@ -56,6 +56,19 @@ class OsmImporterTest {
     }
 
     @Test
+    fun importsNamedBarsAndPubs() {
+        val data = OsmImporter.import(City.JABODETABEK, fixture(includeBarAndPub = true))
+        val venues = data.venues.filter { it.category.name in setOf("BAR", "PUB") }.sortedBy { it.name }
+        assertEquals(listOf("Corner Bar", "Corner Pub"), venues.map { it.name })
+        assertEquals(listOf("BAR", "PUB"), venues.map { it.category.name })
+        assertEquals(
+            listOf(PointE6(-6_192_000, 106_810_100), PointE6(-6_192_000, 106_809_900)),
+            venues.map { it.point },
+        )
+        assertEquals(List(2) { PointE6(-6_192_000, 106_810_000) }, venues.map { data.roads.point(it.node) })
+    }
+
+    @Test
     fun respectsModeAccessAndDoesNotBridgeTheCityBoundary() {
         val graph = OsmImporter.import(City.JABODETABEK, fixture()).roads
         val split = graph.nodeAt(-6_192_000, 106_810_000)
@@ -96,7 +109,9 @@ class OsmImporterTest {
 
     @Test
     fun rejectsInvalidArgumentsAndTruncatedPbf() {
-        assertFailsWith<IllegalArgumentException> { generateRoads(emptyArray()) }
+        val usage = assertFailsWith<IllegalArgumentException> { generateRoads(emptyArray()) }.message.orEmpty()
+        assertTrue("bandung" in usage)
+        assertTrue("jabodetabek" in usage)
         assertFailsWith<IllegalArgumentException> {
             generateRoads(arrayOf("roads", "--city", "unknown", "--pbf", "bad", "--out", temporary.toString()))
         }
@@ -182,7 +197,7 @@ class OsmImporterTest {
         assertTrue(stderr.toString().contains("Could not generate city assets"))
     }
 
-    private fun fixture(wrongRawSize: Boolean = false): Path {
+    private fun fixture(wrongRawSize: Boolean = false, includeBarAndPub: Boolean = false): Path {
         val strings = mutableListOf("")
         fun index(text: String): Int {
             if (text !in strings) strings.add(text)
@@ -211,6 +226,11 @@ class OsmImporterTest {
         node(24, -6_230_000, 106_800_000)
         node(25, -6_231_000, 106_800_000)
         node(26, -6_300_000, 106_889_000, "amenity" to "cafe", "name" to "Remote café")
+        if (includeBarAndPub) {
+            node(27, -6_192_000, 106_810_100, "amenity" to "bar", "name" to "Corner Bar")
+            node(28, -6_192_000, 106_809_900, "amenity" to "pub", "name" to "Corner Pub")
+            node(29, -6_192_000, 106_810_200, "amenity" to "bar")
+        }
         val station = Osmformat.DenseNodes.newBuilder().addId(12).addLat(-61_899_000).addLon(1_068_120_000)
             .addKeysVals(index("railway")).addKeysVals(index("station"))
             .addKeysVals(index("name")).addKeysVals(index("Stasiun")).addKeysVals(0)

@@ -12,7 +12,7 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import kotlin.system.exitProcess
 
-private const val USAGE = "roads --city jabodetabek --pbf <path> --out <directory>"
+private const val USAGE = "roads --city <bandung|jabodetabek> --pbf <path> --out <directory>"
 
 fun main(args: Array<String>) {
     exitProcess(runCommand(args, System.out, System.err))
