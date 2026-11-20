@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -41,6 +42,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -48,19 +50,17 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.meetpoint.engine.data.City
 import com.example.meetpoint.engine.data.PointE6
 import kotlin.coroutines.resume
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
@@ -94,9 +94,12 @@ private const val PIN_LAYER = "meetup-alternatives"
 private const val CENTER_LAYER = "meetup-center"
 private const val SELECTED_LAYER = "meetup-selected"
 private const val START_LAYER = "meetup-start"
+internal const val FRIENDS_LAYER = "meetup-friend-starts"
 internal const val REPLAY_SOURCE = "meetpoint-replay-source"
 /** Bucket layers are `meetpoint-replay-line-0` through `meetpoint-replay-line-29`, earliest first. */
 internal const val REPLAY_LAYER = "meetpoint-replay-line"
+internal const val WINNING_ROUTES_LAYER = "meetpoint-winning-routes"
+private const val WINNING_ROUTES_SOURCE = "meetpoint-winning-routes-source"
 private const val REPLAY_IDLE_TIMEOUT_MS = 15_000L
 private const val PIN_TOUCH_DP = 24f
 private const val PIN_GAP_DP = 32f
@@ -113,6 +116,7 @@ internal fun MeetupMap(
     styleUrl: String = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) DARK_STYLE_URL else STYLE_URL,
     onReplayFailed: (ReplayDisplay) -> Unit = {},
     buildBuckets: (ReplayDisplay, () -> Unit) -> String? = ::buildReplayBuckets,
+    onReplayFinished: (ReplayDisplay, String?) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -136,6 +140,7 @@ internal fun MeetupMap(
     var styleRequested by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var offline by remember { mutableStateOf(false) }
+    var viewSize by remember { mutableStateOf(IntSize.Zero) }
     val description = stringResource(R.string.map_description)
     val view = remember {
         MapLibre.getInstance(context.applicationContext)
@@ -237,6 +242,13 @@ internal fun MeetupMap(
             ready.addLayer(pointLayer(CENTER_LAYER, "winner", accent, outline, 10f))
             ready.addLayer(pointLayer(START_LAYER, "start", accent, outline, 8f))
             ready.addLayer(
+                CircleLayer(FRIENDS_LAYER, SOURCE_ID)
+                    .withFilter(kindIs("friend"))
+                    .withProperties(
+                        circleRadius(8f), circleColor(friendColor()), circleStrokeColor(outline), circleStrokeWidth(2f),
+                    ),
+            )
+            ready.addLayer(
                 CircleLayer(SELECTED_LAYER, SOURCE_ID)
                     .withFilter(Expression.eq(Expression.get("selected"), Expression.literal("true")))
                     .withProperties(
@@ -257,8 +269,9 @@ internal fun MeetupMap(
     }
     val city = scene.city
     val winner = scene.venues.firstOrNull()?.point
-    LaunchedEffect(loadedMap, city, winner, scene.ranking, statusBarPx) {
-        if (scene.ranking) return@LaunchedEffect
+    val resultsExpanded = scene.resultsExpanded
+    LaunchedEffect(loadedMap, city, winner, scene.ranking, statusBarPx, resultsExpanded == null) {
+        if (scene.ranking || resultsExpanded != null) return@LaunchedEffect
         loadedMap?.moveCamera(
             when {
                 winner != null -> CameraUpdateFactory.newLatLngZoom(winner.latLng(), 14.0)
@@ -272,12 +285,35 @@ internal fun MeetupMap(
             },
         )
     }
-    DisposableEffect(loadedMap, style, scene, density, insetPx, statusBarPx) {
+    val friendStarts = scene.friends.map { it.start.point }
+    val side = with(density) { 32.dp.roundToPx() }
+    val backClearance = with(density) { 80.dp.roundToPx() }
+    val clearBackAbove = viewSize.height - insetPx > statusBarPx + backClearance + side * 2
+    val resultsLeft = if (clearBackAbove) side else backClearance
+    val resultsTop = statusBarPx + if (clearBackAbove) backClearance else side
+    LaunchedEffect(loadedMap, friendStarts, winner, resultsExpanded, scene.ranking, viewSize, statusBarPx, insetPx) {
+        if (loadedMap == null || resultsExpanded == null || scene.ranking || insetPx == 0) return@LaunchedEffect
+        val points = if (resultsExpanded) listOfNotNull(winner) else friendStarts + listOfNotNull(winner)
+        if (points.isEmpty()) return@LaunchedEffect
+        val bottom = insetPx + side
+        if (viewSize.height <= resultsTop + bottom || viewSize.width <= resultsLeft + side) return@LaunchedEffect
+        val bounds = LatLngBounds.from(
+            (points.maxOf { it.latitude } + 1) / 1e6, (points.maxOf { it.longitude } + 1) / 1e6,
+            (points.minOf { it.latitude } - 1) / 1e6, (points.minOf { it.longitude } - 1) / 1e6,
+        )
+        val camera = loadedMap.getCameraForLatLngBounds(bounds, intArrayOf(resultsLeft, resultsTop, side, bottom))
+        if (camera != null) {
+            loadedMap.cameraPosition = CameraPosition.Builder(camera).zoom(camera.zoom.coerceAtMost(14.0)).build()
+        }
+    }
+    DisposableEffect(loadedMap, style, scene, density, insetPx, statusBarPx, resultsLeft, resultsTop) {
         val source = style?.getSourceAs<GeoJsonSource>(SOURCE_ID)
         val update = {
             if (loadedMap != null && source != null) {
                 val edge = 12f * density.density
-                val bounds = MapPinBounds(edge, statusBarPx + edge, view.width - edge, view.height - insetPx - edge)
+                val left = if (resultsExpanded != null) resultsLeft.toFloat() else edge
+                val top = if (resultsExpanded != null) resultsTop.toFloat() else statusBarPx + edge
+                val bounds = MapPinBounds(left, top, view.width - edge, view.height - insetPx - edge)
                 source.setGeoJson(scene.features(loadedMap, PIN_GAP_DP * density.density, bounds))
             }
         }
@@ -292,33 +328,56 @@ internal fun MeetupMap(
         }
     }
     val replayFailed by rememberUpdatedState(onReplayFailed)
+    val replayFinished by rememberUpdatedState(onReplayFinished)
     val replayBuckets by rememberUpdatedState(buildBuckets)
     LaunchedEffect(scene.replay) {
         val display = scene.replay ?: return@LaunchedEffect
-        suspend fun build(): String? {
-            val jobContext = currentCoroutineContext()
-            return try {
-                withContext(Dispatchers.Default) {
-                    replayBuckets(display) { jobContext.ensureActive() }
-                }
-            } catch (_: OutOfMemoryError) {
-                replayFailed(display)
-                null
+        try {
+            val played = coroutineScope {
+                val geoJson = withContext(Dispatchers.Default) {
+                    val job = currentCoroutineContext()
+                    replayBuckets(display) { job.ensureActive() }
+                } ?: return@coroutineScope true
+                val ready = withTimeoutOrNull(REPLAY_IDLE_TIMEOUT_MS) {
+                    snapshotFlow { style to failed }.first { (ready, failed) -> ready != null || failed }.first
+                } ?: return@coroutineScope false
+                installReplay(ready, view, geoJson)
+                true
             }
+            if (!played) {
+                replayFailed(display)
+                return@LaunchedEffect
+            }
+            val routes = withContext(Dispatchers.Default) {
+                val job = currentCoroutineContext()
+                buildWinningRoutes(display, scene.friends.map { it.origin }) { job.ensureActive() }
+            }
+            replayFinished(display, routes)
+        } catch (_: OutOfMemoryError) {
+            replayFailed(display)
         }
-        // Build the geometry while the style may still be loading; rebuild only if the style is replaced.
-        var prebuilt: Deferred<String?>? = async { build() }
-        snapshotFlow { style }.filterNotNull().collectLatest { ready ->
-            val first = prebuilt
-            prebuilt = null
-            // Null means geometry ran out of memory (already reported) or no road was checked.
-            val geoJson = (if (first != null) first.await() else build()) ?: return@collectLatest
-            installReplay(ready, view, geoJson) { replayFailed(display) }
+    }
+    DisposableEffect(style, scene.winningRoutes) {
+        val ready = style
+        val routes = scene.winningRoutes
+        if (ready != null && routes != null) {
+            ready.addSource(GeoJsonSource(WINNING_ROUTES_SOURCE, routes))
+            ready.addLayerBelow(
+                LineLayer(WINNING_ROUTES_LAYER, WINNING_ROUTES_SOURCE)
+                    .withProperties(lineColor(friendColor()), lineWidth(4f)),
+                CENTER_LAYER,
+            )
+        }
+        onDispose {
+            if (ready != null && routes != null) {
+                ready.removeLayer(WINNING_ROUTES_LAYER)
+                ready.removeSource(WINNING_ROUTES_SOURCE)
+            }
         }
     }
 
     Box(Modifier.fillMaxSize().testTag("meetup-map").semantics { contentDescription = description }) {
-        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().onSizeChanged { viewSize = it })
         Box(Modifier.fillMaxSize().padding(bottom = inset)) {
             if (failed || offline) {
                 // Keep the notice above the attribution near the bottom of the visible map.
@@ -354,30 +413,30 @@ private fun pointLayer(id: String, kind: String, color: String, stroke: String, 
         .withFilter(kindIs(kind))
         .withProperties(circleRadius(radius), circleColor(color), circleStrokeColor(stroke), circleStrokeWidth(2f))
 
+private fun friendColor(): Expression = Expression.match(
+    Expression.mod(Expression.get("friend"), Expression.literal(replayColors.size)),
+    Expression.color(replayColors.first().toArgb()),
+    *replayColors.mapIndexed { index, color -> Expression.stop(index, Expression.color(color.toArgb())) }.toTypedArray(),
+)
+
 private fun Color.hex(): String = String.format(Locale.ROOT, "#%06X", 0xFFFFFF and toArgb())
 
 /**
  * Adds every friend's checked roads as one source and one transparent line layer per time bucket, waits until
  * MapLibre has laid them out, then reveals the buckets over about three seconds and pulses the winner.
- * Revealing only changes opacity, a paint property, so no bucket is laid out again. Layers are removed when the
- * caller is cancelled.
+ * Remove the temporary layers when the animation completes or is cancelled.
  */
 private suspend fun installReplay(
     ready: Style,
     view: MapView,
     geoJson: String,
-    failed: () -> Unit,
 ) = withContext(Dispatchers.Main.immediate) {
     val layerIds = (0 until REPLAY_BUCKETS).map { "$REPLAY_LAYER-$it" }
     var sourceAdded = false
     try {
         ready.addSource(GeoJsonSource(REPLAY_SOURCE, geoJson))
         sourceAdded = true
-        val color = Expression.match(
-            Expression.mod(Expression.get("friend"), Expression.literal(replayColors.size)),
-            Expression.color(replayColors.first().toArgb()),
-            *replayColors.mapIndexed { index, it -> Expression.stop(index, Expression.color(it.toArgb())) }.toTypedArray(),
-        )
+        val color = friendColor()
         layerIds.forEachIndexed { bucket, layerId ->
             ready.addLayerBelow(
                 LineLayer(layerId, REPLAY_SOURCE)
@@ -397,9 +456,6 @@ private suspend fun installReplay(
             halo?.setProperties(circleRadius(radius))
             delay(100)
         }
-        awaitCancellation()
-    } catch (_: OutOfMemoryError) {
-        failed()
     } finally {
         ready.getLayerAs<CircleLayer>(HALO_LAYER)?.setProperties(circleRadius(22f))
         layerIds.forEach { ready.removeLayer(it) }
@@ -466,14 +522,15 @@ internal fun closestMapPin(points: List<MapPinPosition>, touch: MapPinPosition, 
 
 private fun MapScene.features(map: MapLibreMap, gap: Float, bounds: MapPinBounds): FeatureCollection {
     val projection = map.projection
-    val positions = venues.map { venue ->
-        val point = projection.toScreenLocation(venue.point.latLng())
+    val points = venues.map { it.point } + friends.map { it.start.point }
+    val positions = points.map {
+        val point = projection.toScreenLocation(it.latLng())
         MapPinPosition(point.x, point.y)
     }
     val spread = spreadMapPins(positions, gap, bounds)
-    val displayPoints = venues.mapIndexed { index, venue ->
+    val displayPoints = points.mapIndexed { index, point ->
         if (positions[index] == spread[index]) {
-            venue.point.geoPoint()
+            point.geoPoint()
         } else {
             val position = spread[index]
             val location = projection.fromScreenLocation(PointF(position.x, position.y))
@@ -486,9 +543,14 @@ private fun MapScene.features(map: MapLibreMap, gap: Float, bounds: MapPinBounds
             addStringProperty("kind", if (index == 0) "winner" else "alternative")
             addStringProperty("selected", (venue.id == selectedId).toString())
         }
-    } + venues.mapIndexedNotNull { index, venue ->
+    } + friends.indices.map { index ->
+        Feature.fromGeometry(displayPoints[venues.size + index]).apply {
+            addStringProperty("kind", "friend")
+            addNumberProperty("friend", index)
+        }
+    } + points.mapIndexedNotNull { index, point ->
         if (positions[index] == spread[index]) null else {
-            Feature.fromGeometry(LineString.fromLngLats(listOf(venue.point.geoPoint(), displayPoints[index]))).apply {
+            Feature.fromGeometry(LineString.fromLngLats(listOf(point.geoPoint(), displayPoints[index]))).apply {
                 addStringProperty("kind", "connector")
             }
         }

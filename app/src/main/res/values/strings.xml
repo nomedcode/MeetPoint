@@ -27,11 +27,11 @@
     <string name="discard_draft">Discard</string>
     <string name="keep_editing">Keep editing</string>
     <string name="compare_venues">Compare venues</string>
+    <string name="show_venues">Show venues</string>
+    <string name="hide_venues">Hide venues</string>
     <string name="visualize_search">Visualize search</string>
     <string name="preparing_replay">Preparing search replay</string>
     <string name="replay_failed">Could not prepare replay. Turn it off and try again.</string>
-    <string name="replay_lockstep_count">All at once: %1$d checks (through five nearby venues or search end)</string>
-    <string name="replay_separate_count">One by one: %1$d checks (each friend reaches all matching venues or search ends)</string>
     <string name="venue_category">Venue category</string>
     <string name="all_categories">All categories</string>
     <string name="category_mall">Mall</string>

@@ -292,6 +292,12 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
         if (shown.display === display) current.value = results.copy(replay = ReplayState.Failed)
     }
 
+    fun replayFinished(display: ReplayDisplay, routes: String?) {
+        val results = current.value as? MeetupState.Results ?: return
+        val shown = results.replay as? ReplayState.Ready ?: return
+        if (shown.display === display) current.value = results.copy(replay = ReplayState.Finished(routes))
+    }
+
     private fun rank(results: MeetupState.Results) {
         val loading = results.copy(venues = emptyList(), selectedId = null, busy = true, notice = null, replay = ReplayState.Off)
         current.value = loading

@@ -135,6 +135,67 @@ class MeetupViewModelTest {
     }
 
     @Test
+    fun replayFinishReplacesTheTraceAndIgnoresLateCallbacks() = scenario { model, source ->
+        addTwo(model)
+        source.rankResult = SearchResult(listOf(ranked(1), ranked(2)), 3, true)
+        model.showResults()
+        advanceUntilIdle()
+        val old = replayDisplay()
+        val shown = replayDisplay()
+        source.replayResult = shown
+        model.setVisualize(true)
+        advanceUntilIdle()
+        model.selectVenue(2)
+
+        model.replayFinished(old, "stale")
+        assertEquals(ReplayState.Ready(shown), model.results.replay)
+        model.replayFinished(shown, "winning routes")
+        model.replayFailed(shown)
+        model.replayFinished(shown, null)
+        assertEquals(ReplayState.Finished("winning routes"), model.results.replay)
+        assertEquals(2L, model.results.selectedId)
+
+        model.setVisualize(false)
+        model.replayFinished(shown, "stale")
+        assertIs<ReplayState.Off>(model.results.replay)
+    }
+
+    @Test
+    fun winningRoutesFollowTheFastestDirectedRoadsForEachMode() {
+        val graph = RoadGraph(
+            intArrayOf(-6_900_000, -6_901_000, -6_902_000, -6_903_000),
+            intArrayOf(107_600_000, 107_601_000, 107_602_000, 107_603_000),
+            intArrayOf(0, 3, 4, 5, 5), intArrayOf(1, 2, 3, 3, 3), intArrayOf(100, 100, 10, 100, 100),
+            intArrayOf(1, 8, 7, 1, 1), intArrayOf(-1, 1, 6, -1, 1), intArrayOf(1, 1, 1, 1, 1),
+            intArrayOf(0, 1, 1, 1, 1, 1), intArrayOf(-6_900_500), intArrayOf(107_600_500),
+        )
+        val city = CityData(City.BANDUNG, graph, listOf(Venue(1, "Cafe", VenueCategory.CAFE, bandung, 3)), emptyList())
+        val origins = listOf(Origin(0, TravelMode.CAR), Origin(0, TravelMode.MOTORBIKE), Origin(3, TravelMode.CAR))
+        val replay = SearchReplay.record(city, origins, setOf(VenueCategory.CAFE))
+        val display = ReplayDisplay(replay, graph)
+        val routes = assertNotNull(buildWinningRoutes(display, origins) {})
+        val features = JsonParser.parseString(routes).asJsonObject.getAsJsonArray("features").associate {
+            val feature = it.asJsonObject
+            val geometry = feature.getAsJsonObject("geometry")
+            assertEquals("LineString", geometry["type"].asString)
+            feature.getAsJsonObject("properties")["friend"].asInt to geometry["coordinates"].toString()
+        }
+        assertEquals(2, routes.split("LineString").size - 1)
+        assertEquals(
+            mapOf(
+                0 to "[[107.6,-6.9],[107.6005,-6.9005],[107.601,-6.901],[107.603,-6.903]]",
+                1 to "[[107.6,-6.9],[107.602,-6.902],[107.603,-6.903]]",
+            ),
+            features,
+        )
+        assertFailsWith<InterruptedException> { buildWinningRoutes(display, origins) { throw InterruptedException() } }
+        val stationary = listOf(origins.last())
+        val stationaryReplay = SearchReplay.record(city, stationary, setOf(VenueCategory.CAFE))
+        assertNull(buildWinningRoutes(ReplayDisplay(stationaryReplay, graph), stationary) {})
+        assertNull(buildWinningRoutes(replayDisplay(), emptyList()) {})
+    }
+
+    @Test
     fun replayGeometryUsesDirectedEndpointsAndInteriorPoints() {
         val graph = RoadGraph(
             intArrayOf(-6_900_000, -6_901_000), intArrayOf(107_600_000, 107_601_000),

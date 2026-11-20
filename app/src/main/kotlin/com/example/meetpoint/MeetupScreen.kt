@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -61,14 +62,18 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -96,7 +101,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-/** What the map shows: the selected area (null for both areas), a draft start, and venues in engine order (winner first). */
 internal data class MapScene(
     val city: City?,
     val start: PointE6? = null,
@@ -104,6 +108,9 @@ internal data class MapScene(
     val selectedId: Long? = null,
     val ranking: Boolean = false,
     val replay: ReplayDisplay? = null,
+    val winningRoutes: String? = null,
+    val friends: List<MeetupFriend> = emptyList(),
+    val resultsExpanded: Boolean? = null,
 )
 
 internal typealias MapContent = @Composable (MapScene, (PointE6) -> Unit, (Long) -> Unit) -> Unit
@@ -121,18 +128,25 @@ internal fun MeetupScreen(
     openDirections: (PointE6) -> Unit,
     modifier: Modifier = Modifier,
     mapContent: MapContent = { scene, tapMap, selectVenue ->
-        MeetupMap(scene, tapMap, selectVenue, onReplayFailed = model::replayFailed)
+        MeetupMap(
+            scene, tapMap, selectVenue,
+            onReplayFailed = model::replayFailed, onReplayFinished = model::replayFinished,
+        )
     },
 ) {
     val screen = model.state.collectAsStateWithLifecycle().value
+    val showingResults = screen is MeetupState.Results
+    var venuesExpanded by rememberSaveable(showingResults) { mutableStateOf(false) }
     val scene = when (screen) {
         MeetupState.Home -> MapScene(city = null)
-        is MeetupState.Friends -> MapScene(screen.city)
+        is MeetupState.Friends -> MapScene(screen.city, friends = screen.friends)
         is MeetupState.Draft -> MapScene(screen.city, start = screen.start?.point)
-        is MeetupState.Results -> remember(screen.city, screen.venues, screen.selectedId, screen.busy, screen.replay) {
+        is MeetupState.Results -> {
             MapScene(
                 screen.city, venues = screen.venues.map { it.venue }, selectedId = screen.selectedId,
                 ranking = screen.busy, replay = (screen.replay as? ReplayState.Ready)?.display,
+                winningRoutes = (screen.replay as? ReplayState.Finished)?.routes,
+                friends = screen.friends, resultsExpanded = venuesExpanded,
             )
         }
     }
@@ -151,6 +165,7 @@ internal fun MeetupScreen(
         )
     }
     MapWithPanel(
+        fullMap = showingResults,
         maxPanelFraction = when (screen) {
             MeetupState.Home, is MeetupState.Friends -> 0.6f
             is MeetupState.Draft -> 0.72f
@@ -169,7 +184,9 @@ internal fun MeetupScreen(
                 MeetupState.Home -> HomePanel(model::selectArea, compactKeyboard)
                 is MeetupState.Friends -> FriendsPanel(screen, model, compactKeyboard)
                 is MeetupState.Draft -> DraftPanel(screen, model, requestLocation, compactKeyboard)
-                is MeetupState.Results -> ResultsPanel(screen, model, openDirections, compactKeyboard)
+                is MeetupState.Results -> ResultsPanel(
+                    screen, model, openDirections, compactKeyboard, venuesExpanded, { venuesExpanded = it },
+                )
             }
         },
         modifier = modifier.fillMaxSize(),
@@ -329,12 +346,19 @@ private fun ResultsPanel(
     model: MeetupViewModel,
     openDirections: (PointE6) -> Unit,
     compactKeyboard: Boolean,
+    expanded: Boolean,
+    setExpanded: (Boolean) -> Unit,
 ) {
     val selected = results.venues.firstOrNull { it.venue.id == results.selectedId }
+    val header: @Composable () -> Unit = { ResultsPanelHeader(results, expanded, setExpanded) }
+    if (!expanded) {
+        MeetupPanel(compactKeyboard, header = header, content = {})
+        return
+    }
     MeetupPanel(
         compactKeyboard = compactKeyboard,
+        header = header,
         content = {
-            Text(stringResource(R.string.compare_venues), style = MaterialTheme.typography.titleLarge)
             CategoryPicker(results.category, enabled = !results.busy, onSelect = model::setCategory)
             if (results.venues.isNotEmpty()) {
                 val visualizeLabel = stringResource(R.string.visualize_search)
@@ -348,13 +372,11 @@ private fun ResultsPanel(
                         },
                     )
                 }
-                when (val replay = results.replay) {
+                when (results.replay) {
                     ReplayState.Off -> Unit
                     ReplayState.Loading -> Busy(R.string.preparing_replay)
                     ReplayState.Failed -> Text(stringResource(R.string.replay_failed))
-                    is ReplayState.Ready -> {
-                        SecondaryText(stringResource(R.string.replay_lockstep_count, replay.display.replay.result.checkedEdges))
-                        SecondaryText(stringResource(R.string.replay_separate_count, replay.display.replay.separateCheckedEdges))
+                    is ReplayState.Ready, is ReplayState.Finished -> {
                         results.friends.forEachIndexed { index, friend ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(12.dp).background(replayColors[index % replayColors.size], CircleShape))
@@ -400,6 +422,45 @@ private fun ResultsPanel(
     )
 }
 
+@Composable
+private fun ResultsPanelHeader(
+    results: MeetupState.Results,
+    expanded: Boolean,
+    setExpanded: (Boolean) -> Unit,
+) {
+    val action = stringResource(if (expanded) R.string.hide_venues else R.string.show_venues)
+    val title = if (expanded) null else results.venues.firstOrNull()?.venue?.name
+    Row(
+        Modifier.fillMaxWidth()
+            .testTag("results-panel-toggle")
+            .clickable(onClickLabel = action, role = Role.Button) { setExpanded(!expanded) }
+            .pointerInput(expanded) {
+                val threshold = 12.dp.toPx()
+                var distance = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { distance = 0f },
+                    onDragEnd = {
+                        if (distance <= -threshold && !expanded) setExpanded(true)
+                        if (distance >= threshold && expanded) setExpanded(false)
+                    },
+                ) { _, amount -> distance += amount }
+            }
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            title ?: stringResource(if (results.busy && !expanded) R.string.ranking_venues else R.string.compare_venues),
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(action, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
 /**
  * A map with one panel over its lower part. The panel takes the height its content needs, up to
  * [maxPanelFraction] of the screen above the keyboard, with extra room in short windows.
@@ -412,11 +473,13 @@ private fun MapWithPanel(
     map: @Composable BoxScope.() -> Unit,
     panel: @Composable (compactKeyboard: Boolean) -> Unit,
     modifier: Modifier,
+    fullMap: Boolean,
 ) = BoxWithConstraints(modifier) {
     val ime = WindowInsets.ime
     val statusBars = WindowInsets.statusBars
     val density = LocalDensity.current
     val windowHeight = constraints.maxHeight
+    var panelHeight by remember(fullMap) { mutableIntStateOf(0) }
     val compactKeyboard by remember(ime, density, windowHeight) {
         derivedStateOf {
             with(density) {
@@ -428,11 +491,20 @@ private fun MapWithPanel(
     Layout(
         contents = listOf(
             {
-                CompositionLocalProvider(LocalMapBottomInset provides PanelOverlap) {
+                val bottomInset = if (fullMap) with(density) { panelHeight.toDp() } else PanelOverlap
+                CompositionLocalProvider(LocalMapBottomInset provides bottomInset) {
                     Box(Modifier.fillMaxSize(), content = map)
                 }
             },
-            { panel(compactKeyboard) },
+            {
+                if (fullMap) {
+                    Box(Modifier.onSizeChanged { panelHeight = it.height }, propagateMinConstraints = true) {
+                        panel(compactKeyboard)
+                    }
+                } else {
+                    panel(compactKeyboard)
+                }
+            },
         ),
     ) { (mapParts, panelParts), constraints ->
         val width = constraints.maxWidth
@@ -447,7 +519,8 @@ private fun MapWithPanel(
         }
         val panelLimit = visibleLimit + imeBottom
         val panelPlaceable = panelParts.first().measure(Constraints(minWidth = width, maxWidth = width, maxHeight = panelLimit))
-        val mapHeight = (height - panelPlaceable.height + PanelOverlap.roundToPx()).coerceAtMost(height)
+        val mapHeight = if (fullMap) height else
+            (height - panelPlaceable.height + PanelOverlap.roundToPx()).coerceAtMost(height)
         val mapPlaceable = mapParts.first().measure(Constraints.fixed(width, mapHeight))
         layout(width, height) {
             mapPlaceable.place(0, 0)
@@ -487,6 +560,7 @@ private fun MeetupPanel(
     compactKeyboard: Boolean,
     content: @Composable ColumnScope.() -> Unit,
     action: (@Composable ColumnScope.() -> Unit)? = null,
+    header: (@Composable () -> Unit)? = null,
 ) {
     Surface(
         shape = MaterialTheme.shapes.large.copy(bottomStart = ZeroCornerSize, bottomEnd = ZeroCornerSize),
@@ -495,10 +569,11 @@ private fun MeetupPanel(
     ) {
         Column(
             Modifier.navigationBarsPadding().imePadding().padding(
-                top = if (compactKeyboard) 0.dp else 24.dp,
-                bottom = if (compactKeyboard) 2.dp else 16.dp,
+                top = if (header != null || compactKeyboard) 0.dp else 24.dp,
+                bottom = if (compactKeyboard) 2.dp else if (header != null) 8.dp else 16.dp,
             ),
         ) {
+            header?.invoke()
             Column(
                 Modifier.weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())

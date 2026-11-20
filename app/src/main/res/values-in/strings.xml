@@ -24,11 +24,11 @@
     <string name="discard_draft">Buang</string>
     <string name="keep_editing">Lanjut edit</string>
     <string name="compare_venues">Bandingkan tempat</string>
+    <string name="show_venues">Lihat tempat</string>
+    <string name="hide_venues">Sembunyikan tempat</string>
     <string name="visualize_search">Visualisasikan pencarian</string>
     <string name="preparing_replay">Menyiapkan tayangan pencarian</string>
     <string name="replay_failed">Tayangan gagal disiapkan. Matikan dan coba lagi.</string>
-    <string name="replay_lockstep_count">Bersamaan: %1$d pemeriksaan (hingga lima tempat terdekat atau pencarian berakhir)</string>
-    <string name="replay_separate_count">Satu per satu: %1$d pemeriksaan (setiap teman mencapai semua tempat yang sesuai atau pencarian berakhir)</string>
     <string name="venue_category">Kategori tempat</string>
     <string name="all_categories">Semua kategori</string>
     <string name="category_mall">Mal</string>

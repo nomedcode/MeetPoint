@@ -2,7 +2,9 @@ package com.example.meetpoint
 
 import androidx.compose.ui.graphics.Color
 import com.example.meetpoint.engine.data.RoadGraph
+import com.example.meetpoint.engine.search.Origin
 import com.example.meetpoint.engine.search.Replay
+import com.example.meetpoint.engine.search.TravelMode
 import java.util.BitSet
 
 internal data class ReplayDisplay(val replay: Replay, val roads: RoadGraph)
@@ -12,6 +14,7 @@ internal sealed interface ReplayState {
     data object Loading : ReplayState
     data object Failed : ReplayState
     data class Ready(val display: ReplayDisplay) : ReplayState
+    data class Finished(val routes: String?) : ReplayState
 }
 
 internal const val REPLAY_BUCKETS = 30
@@ -74,6 +77,66 @@ internal fun buildReplayBuckets(display: ReplayDisplay, checkpoint: () -> Unit):
         }
     }
     return collection.append("]}").toString()
+}
+
+internal fun buildWinningRoutes(display: ReplayDisplay, origins: List<Origin>, checkpoint: () -> Unit): String? {
+    val winner = display.replay.result.venues.firstOrNull() ?: return null
+    if (origins.isEmpty()) return null
+    val roads = display.roads
+    val events = display.replay.events
+    val nodes = IntArray(origins.size) { winner.venue.node }
+    val costs = winner.perFriendCosts.toLongArray()
+    val paths = List(origins.size) { mutableListOf<Int>() }
+    val modeCosts = origins.map { origin ->
+        when (origin.mode) {
+            TravelMode.CAR -> roads.carSeconds
+            TravelMode.MOTORBIKE -> roads.motorbikeSeconds
+            TravelMode.TRANSIT -> error("Replay requires a road travel mode")
+        }
+    }
+
+    // Positive road costs put each predecessor's settled event earlier in the trace.
+    var remaining = nodes.indices.count { nodes[it] != origins[it].node }
+    var index = events.lastIndex
+    while (remaining > 0 && index >= 0) {
+        if (index == events.lastIndex || index % 1024 == 0) checkpoint()
+        val friend = events.friendIndexAt(index)
+        val edge = events.edgeIdAt(index)
+        val time = events.timeSecondsAt(index--)
+        if (nodes[friend] == origins[friend].node || roads.targets[edge] != nodes[friend]) continue
+        val seconds = modeCosts[friend][edge]
+        if (seconds == RoadGraph.BLOCKED || time + seconds != costs[friend]) continue
+        paths[friend].add(edge)
+        nodes[friend] = sourceNode(roads.offsets, edge)
+        costs[friend] = time
+        if (nodes[friend] == origins[friend].node) remaining--
+    }
+    check(remaining == 0) { "Winning route is missing from the replay trace" }
+    if (paths.all { it.isEmpty() }) return null
+
+    return buildString {
+        append("{\"type\":\"FeatureCollection\",\"features\":[")
+        var first = true
+        paths.forEachIndexed { friend, path ->
+            if (path.isEmpty()) return@forEachIndexed
+            checkpoint()
+            if (!first) append(',')
+            first = false
+            append("{\"type\":\"Feature\",\"properties\":{\"friend\":$friend},")
+            append("\"geometry\":{\"type\":\"LineString\",\"coordinates\":[")
+            val start = origins[friend].node
+            appendCoordinate(roads.longitudes[start], roads.latitudes[start])
+            for (edge in path.asReversed()) {
+                for (point in roads.geometryOffsets[edge] until roads.geometryOffsets[edge + 1]) {
+                    append(',').appendCoordinate(roads.geometryLongitudes[point], roads.geometryLatitudes[point])
+                }
+                val target = roads.targets[edge]
+                append(',').appendCoordinate(roads.longitudes[target], roads.latitudes[target])
+            }
+            append("]}}")
+        }
+        append("]}")
+    }
 }
 
 private fun StringBuilder.appendCoordinate(longitude: Int, latitude: Int) {

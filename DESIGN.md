@@ -18,15 +18,15 @@ kit's map-and-panel language. Dial: ENERGY 1 / RHYTHM 1 / MOTION 1.
 
 - Every screen is a map with one white panel over it. The panel has 24dp top corners and is the
   only surface with a large shadow, because it is the one layer that lifts above the map.
-- Home and Friends show a large map with the panel sized to its content. Add a Friend and Compare
-  Venues keep a strip of map at the top and give the panel most of the height, because those
-  screens are mostly input and reading.
+- Home and Friends show a large map with the panel sized to its content. Add a Friend gives the
+  form most of the height. Compare Venues starts with a full-screen map and a short bar showing the
+  winner and the Show venues action.
 - Controls that sit on the map (the back button, the Friends area card) are white surfaces with
   a small shadow, so they stay readable over any map tile.
 - On screens with a primary action, its full-width button is pinned to the bottom of the panel,
   so it stays reachable while the panel content scrolls.
-- No drag handle: the panel is not draggable, and a handle would promise a gesture that does
-  nothing.
+- On Results, tap the bar or drag it upward to expand it. Tap Hide venues or drag the header down
+  to collapse it.
 - Venue cards stay a vertical list rather than the kit's sideways cards. A card holds one ETA per
   friend (up to 6), which does not fit a narrow card, and the spec orders cards by the engine's
   ranking from top to bottom.
@@ -45,8 +45,8 @@ kit's map-and-panel language. Dial: ENERGY 1 / RHYTHM 1 / MOTION 1.
 
 Two core colors (blue and slate) plus neutrals and the error red. The kit has no dark theme. The
 app follows the system setting, and the dark scheme keeps the same roles. The map style follows
-it too: OpenFreeMap `positron` in light mode and `dark` in dark mode. Both are greyscale, like
-the kit's map, so the blue pins are the only color on the map.
+it too: OpenFreeMap `positron` in light mode and `dark` in dark mode. The greyscale tiles keep the
+blue winner and the color-matched friend dots and routes visible.
 
 ## Type
 

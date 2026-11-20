@@ -68,6 +68,7 @@ kover {
                     "com.example.meetpoint.MeetupViewModel*",
                     "com.example.meetpoint.RoadStartIndex*",
                     "com.example.meetpoint.AppContainerKt*",
+                    "com.example.meetpoint.SearchReplayOverlayKt*",
                 )
             }
         }

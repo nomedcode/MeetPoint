@@ -75,12 +75,14 @@ there are no alternatives. Compare distances and travel times before rounding fo
 The organizer selects Bandung or Jabodetabek on Home before opening **Add a Friend**. Place the
 map above the form. The form collects the friend's name and shows the selected starting point.
 Searching places, tapping the map and using current location all update that same point. The
-organizer then chooses the friend's travel mode and adds them to the Friends list. At M3 the list
-also offers **Invite via WhatsApp**.
+organizer then chooses the friend's travel mode and adds them to the Friends list. The Friends and
+Results maps mark each starting point with that friend's replay color. At M3 the list also offers
+**Invite via WhatsApp**.
 
-**Compare Venues** offers a venue category filter and shows the winner as the center dot, with
-nearby alternatives marked on the map above the venue cards. Lead each card with the longest
-estimated trip, then show the venue name and each friend's ETA. Label the times as estimated and
+**Compare Venues** opens a full-screen map fitted to the friend starts and the winning venue. The
+collapsed bar shows the winner. Tap **Show venues** or drag the bar up to see the category filter
+and venue cards. The winner is the center dot and nearby alternatives have their own pins. Lead each
+card with the longest estimated trip, then show the venue name and each friend's ETA. Label the times as estimated and
 display the cards in the engine's order. Changing the category filter recomputes the winner and
 its alternatives. Tapping a card or pin selects the same venue. **Directions** opens its Google Maps
 URL. Keep the cards and ETAs usable when map tiles are unavailable. At M3, **Share result** shares
@@ -88,11 +90,10 @@ the selected venue with the group.
 Use the map and panel structure as a layout reference for the Material 3 screens.
 [Wannathis Taxi App UI Kit preview](https://taxi-kit.wannathis.one/preview)
 
-At M2, the **Visualize** toggle on Compare Venues replays the actual search in about three seconds.
-Use one color per friend, pulse the winning venue when all waves arrive, and show road checks for
-**all at once vs one by one**. Test a `LineLayer` filter driven by `Style.setGlobalStateProperty` and
-the edge's time value. If that approach is unsupported or too slow, reveal about 30 time buckets
-in order. Use the same inputs and road-counting rule for both comparison runs.
+At M2, the **Visualize search** toggle in the expanded venue panel starts the search replay on demand.
+Reveal about 30 time buckets in order, use one color per friend, and pulse the winner when playback
+finishes. Clear the explored roads and keep each friend's fastest route to the winner visible while
+the toggle is on, using the same colors as the start markers. Keep the comparison counts internal.
 
 Localize the UI through string resources. Show **© OpenStreetMap contributors** for ODbL 1.0 data and
 the required OpenFreeMap attribution on the maps.

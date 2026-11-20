@@ -10,6 +10,7 @@ import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,6 +44,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.platform.app.InstrumentationRegistry
@@ -79,6 +81,7 @@ import org.maplibre.android.style.layers.PropertyFactory.lineColor
 import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
 import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.Point
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -156,7 +159,7 @@ class MeetupFlowTest {
     }
 
     @Test
-    fun realMapRendersReplayAndRemovesItWhenTurnedOff() {
+    fun realMapReplacesReplayWithTheWinningRouteUntilTurnedOff() {
         val graph = RoadGraph(
             intArrayOf(-6_900_000, -6_900_000), intArrayOf(107_600_000, 107_601_000),
             intArrayOf(0, 1, 1), intArrayOf(1), intArrayOf(100), intArrayOf(1), intArrayOf(1), intArrayOf(1),
@@ -164,15 +167,26 @@ class MeetupFlowTest {
         )
         val venue = Venue(1, "Cafe", VenueCategory.CAFE, PointE6(-6_900_000, 107_601_000), 1)
         val city = CityData(City.BANDUNG, graph, listOf(venue), emptyList())
-        val replay = SearchReplay.record(city, listOf(Origin(0, TravelMode.CAR)), setOf(VenueCategory.CAFE))
+        val origin = Origin(0, TravelMode.CAR)
+        val replay = SearchReplay.record(city, listOf(origin), setOf(VenueCategory.CAFE))
         val visible = mutableStateOf<ReplayDisplay?>(ReplayDisplay(replay, graph))
+        val routes = mutableStateOf<String?>(null)
         val root = AtomicReference<View>()
         val map = AtomicReference<MapLibreMap>()
         compose.setContent {
             val host = LocalView.current
             SideEffect { root.set(host.rootView) }
             MeetPointTheme {
-                MeetupMap(MapScene(City.BANDUNG, venues = listOf(venue), replay = visible.value), {}, {})
+                MeetupMap(
+                    MapScene(
+                        City.BANDUNG, venues = listOf(venue), replay = visible.value, winningRoutes = routes.value,
+                        friends = listOf(MeetupFriend("Dewi", StartPoint(null, graph.point(0)), origin)),
+                    ), {}, {},
+                    onReplayFinished = { _, geoJson ->
+                        visible.value = null
+                        routes.value = geoJson
+                    },
+                )
             }
         }
         compose.waitUntil(15_000) {
@@ -193,14 +207,24 @@ class MeetupFlowTest {
             }
             count > 0
         }
-        compose.runOnIdle { visible.value = null }
+        compose.waitUntil(5_000) {
+            var routesOnly = false
+            compose.runOnUiThread {
+                val loaded = map.get()
+                val style = loaded.style
+                val point = loaded.projection.toScreenLocation(LatLng(-6.9, 107.6005))
+                routesOnly = style != null && style.getSource(REPLAY_SOURCE) == null &&
+                    replayLayerIds().all { style.getLayer(it) == null } &&
+                    loaded.queryRenderedFeatures(
+                        RectF(point.x - 10, point.y - 10, point.x + 10, point.y + 10), WINNING_ROUTES_LAYER,
+                    ).any { it.getNumberProperty("friend").toInt() == 0 }
+            }
+            routesOnly
+        }
+        compose.runOnIdle { routes.value = null }
         compose.waitUntil(5_000) {
             var removed = false
-            compose.runOnUiThread {
-                val style = map.get().style
-                removed = style != null && style.getSource(REPLAY_SOURCE) == null &&
-                    replayLayerIds().all { style.getLayer(it) == null }
-            }
+            compose.runOnUiThread { removed = map.get().style?.getLayer(WINNING_ROUTES_LAYER) == null }
             removed
         }
     }
@@ -257,12 +281,20 @@ class MeetupFlowTest {
             val stagePss = LongArray(3)
             var clockAtFirstFrame = -2
             val started = SystemClock.elapsedRealtime()
+            val activeReplay = mutableStateOf<ReplayDisplay?>(display)
+            val routes = mutableStateOf<String?>(null)
+            val friends = origins.mapIndexed { index, origin ->
+                MeetupFriend("Friend ${index + 1}", StartPoint(null, display.roads.point(origin.node)), origin)
+            }
             compose.setContent {
                 val host = LocalView.current
                 SideEffect { root.set(host.rootView) }
                 MeetPointTheme {
                     MeetupMap(
-                        MapScene(City.JABODETABEK, venues = display.replay.result.venues.map { it.venue }, replay = display),
+                        MapScene(
+                            City.JABODETABEK, venues = display.replay.result.venues.map { it.venue },
+                            replay = activeReplay.value, winningRoutes = routes.value, friends = friends,
+                        ),
                         {}, {},
                         buildBuckets = { replay, checkpoint ->
                             val begin = SystemClock.elapsedRealtime()
@@ -270,6 +302,10 @@ class MeetupFlowTest {
                                 geometryMs.set(SystemClock.elapsedRealtime() - begin)
                                 geometryAt.set(SystemClock.elapsedRealtime() - started)
                             }
+                        },
+                        onReplayFinished = { _, geoJson ->
+                            activeReplay.value = null
+                            routes.value = geoJson
                         },
                     )
                 }
@@ -308,10 +344,12 @@ class MeetupFlowTest {
                                     }
                                 }.also(view::addOnDidFinishRenderingFrameListener)
                             }
-                            val shown = layerIds.take(revealed(style))
-                            rendered = shown.size == REPLAY_BUCKETS && loaded.queryRenderedFeatures(
-                                RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()), *shown.toTypedArray(),
-                            ).isNotEmpty()
+                        }
+                        if (view != null && style?.getLayer(WINNING_ROUTES_LAYER) != null) {
+                            val visibleFriends = loaded.queryRenderedFeatures(
+                                RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()), WINNING_ROUTES_LAYER,
+                            ).map { it.getNumberProperty("friend").toInt() }.toSet()
+                            rendered = visibleFriends == origins.indices.toSet() && style.getSource(REPLAY_SOURCE) == null
                         }
                     }
                     rendered
@@ -362,7 +400,7 @@ class MeetupFlowTest {
     }
 
     @Test
-    fun visualizeShowsCountsAndCanBeTurnedOff() {
+    fun visualizeStartsOffShowsColorLegendAndCanBeTurnedOff() {
         val source = FakeData()
         val model = MeetupViewModel(source)
         compose.setContent {
@@ -380,10 +418,14 @@ class MeetupFlowTest {
             }
             model.showResults()
         }
+        compose.onNodeWithTag("visualize-toggle").assertDoesNotExist()
+        compose.runOnIdle { assertTrue((model.state.value as MeetupState.Results).replay is ReplayState.Off) }
+        compose.onNodeWithTag("results-panel-toggle").performClick()
         compose.onNodeWithTag("visualize-toggle").performClick()
         compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.replay is ReplayState.Ready }
-        compose.onNodeWithText(context.getString(R.string.replay_lockstep_count, 0L)).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.replay_separate_count, 0L)).assertIsDisplayed()
+        compose.onNodeWithText("Dewi").assertExists()
+        compose.onNode(hasText("All at once:", substring = true)).assertDoesNotExist()
+        compose.onNode(hasText("One by one:", substring = true)).assertDoesNotExist()
         compose.onNodeWithTag("visualize-toggle").performClick()
         compose.runOnIdle { assertTrue((model.state.value as MeetupState.Results).replay is ReplayState.Off) }
         compose.onNodeWithTag("venue-5").assertIsDisplayed()
@@ -396,6 +438,7 @@ class MeetupFlowTest {
         var mapMounts = 0
         var mapAttachments = 0
         val model = MeetupViewModel(source)
+        val sceneRef = AtomicReference<MapScene>()
         compose.setContent {
             MeetPointTheme {
                 MeetupScreen(
@@ -403,14 +446,15 @@ class MeetupFlowTest {
                     requestLocation = model::locationDenied,
                     openDirections = { directions = it },
                     mapContent = { scene, tapMap, selectVenue ->
+                        SideEffect { sceneRef.set(scene) }
                         DisposableEffect(Unit) {
                             mapMounts++
                             onDispose { }
                         }
-                        // Centered so the screen's own map controls (the back button) never cover a fake pin.
+                        // Keep fake map pins in the visible strip above the expanded panel.
                         Column(
-                            Modifier.fillMaxSize().testTag("test-map"),
-                            verticalArrangement = Arrangement.Center,
+                            Modifier.fillMaxSize().padding(top = 88.dp).testTag("test-map"),
+                            verticalArrangement = Arrangement.Top,
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             AndroidView(
@@ -450,10 +494,14 @@ class MeetupFlowTest {
             compose.onNodeWithTag("save-friend").performClick()
             compose.waitForIdle()
         }
+        compose.runOnIdle { assertEquals(listOf(source.start, source.start), sceneRef.get().friends.map { it.start.point }) }
         compose.onNodeWithTag("compare-venues").performClick()
+        compose.onNodeWithTag("venue-5").assertDoesNotExist()
+        compose.onNodeWithTag("results-panel-toggle").performTouchInput { swipeUp() }
         compose.runOnIdle {
             assertEquals("Map mounts across screen transitions", 1, mapMounts)
             assertEquals("Native map attachments across screen transitions", 1, mapAttachments)
+            assertEquals(listOf(source.start, source.start), sceneRef.get().friends.map { it.start.point })
         }
 
         // The engine ranks venue 5 first even though its longest trip is longer: the UI must not re-sort.
@@ -493,7 +541,11 @@ class MeetupFlowTest {
                     requestLocation = model::locationDenied,
                     openDirections = { directions = it },
                     mapContent = { scene, tapMap, selectVenue ->
-                        MeetupMap(scene, tapMap, selectVenue, styleUrl = "https://127.0.0.1:9/style.json")
+                        MeetupMap(
+                            scene, tapMap, selectVenue, styleUrl = "https://127.0.0.1:9/style.json",
+                            onReplayFailed = model::replayFailed,
+                            buildBuckets = { _, _ -> """{"type":"FeatureCollection","features":[]}""" },
+                        )
                     },
                 )
             }
@@ -514,6 +566,7 @@ class MeetupFlowTest {
         }
         compose.onNodeWithText(unavailable).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.map_attribution)).assertIsDisplayed()
+        compose.onNodeWithTag("results-panel-toggle").performClick()
         compose.onNodeWithTag("venue-2").performClick()
         compose.onNodeWithTag("venue-2").assertIsSelected()
         compose.onNodeWithTag("directions").performClick()
@@ -521,6 +574,9 @@ class MeetupFlowTest {
         compose.onNodeWithTag("category-picker").performClick()
         compose.onNodeWithTag("category-CAFE").performClick()
         compose.onNodeWithTag("venue-5").assertDoesNotExist()
+        compose.onNodeWithTag("venue-2").assertIsSelected()
+        compose.onNodeWithTag("visualize-toggle").performClick()
+        compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.replay == ReplayState.Failed }
         compose.onNodeWithTag("venue-2").assertIsSelected()
     }
 
@@ -550,28 +606,88 @@ class MeetupFlowTest {
         val source = FakeData()
         val model = MeetupViewModel(source)
         var directions: PointE6? = null
+        val root = AtomicReference<View>()
+        val map = AtomicReference<MapLibreMap>()
         compose.setContent {
+            val view = LocalView.current
+            SideEffect { root.set(view.rootView) }
             MeetPointTheme {
                 MeetupScreen(model, requestLocation = {}, openDirections = { directions = it })
             }
         }
         compose.runOnIdle {
             model.selectArea(City.BANDUNG)
-            for (name in listOf("Dewi", "Rafi")) {
+            for ((index, name) in listOf("Dewi", "Rafi").withIndex()) {
                 model.openAddFriend()
                 model.setName(name)
-                model.tapMap(source.start)
+                model.tapMap(source.start.copy(latitude = source.start.latitude + index * 40_000))
                 model.addFriend()
             }
-            model.showResults()
         }
-        compose.waitUntil(30_000) { compose.onAllNodesWithTextCount(context.getString(R.string.map_loading)) == 0 }
-        val gap = 32f * context.resources.displayMetrics.density
-        compose.onNodeWithTag("meetup-map").performTouchInput { click(Offset(center.x - gap, center.y)) }
+        compose.waitUntil(20_000) {
+            compose.runOnUiThread { findMap(root.get())?.getMapAsync { map.set(it) } }
+            map.get() != null
+        }
+        compose.waitUntil(20_000) {
+            var markers = 0
+            compose.runOnUiThread {
+                val view = findMap(root.get())!!
+                if (map.get().style?.getLayer(FRIENDS_LAYER) != null) {
+                    markers = map.get().queryRenderedFeatures(
+                        RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()), FRIENDS_LAYER,
+                    ).map { it.getNumberProperty("friend").toInt() }.toSet().size
+                }
+            }
+            markers == 2
+        }
+        compose.onNodeWithTag("compare-venues").performClick()
+        val mapNode = compose.onNodeWithTag("meetup-map")
+        compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.busy == false }
+        val mapBounds = mapNode.fetchSemanticsNode().boundsInRoot
+        val backBottom = compose.onNodeWithContentDescription(context.getString(R.string.back))
+            .fetchSemanticsNode().boundsInRoot.bottom
+        val visibleMap = RectF(0f, backBottom - mapBounds.top, mapBounds.width, top("results-panel-toggle") - mapBounds.top)
+        var pin: Offset? = null
+        compose.waitUntil(20_000) {
+            compose.runOnUiThread {
+                val loaded = map.get()
+                val friends = loaded.queryRenderedFeatures(visibleMap, FRIENDS_LAYER)
+                    .map { it.getNumberProperty("friend").toInt() }.toSet()
+                val winner = loaded.queryRenderedFeatures(visibleMap, "meetup-center").any {
+                    it.getStringProperty("id") == source.restaurant.venue.id.toString()
+                }
+                if (friends == setOf(0, 1) && winner) {
+                    val cafe = loaded.queryRenderedFeatures(visibleMap, "meetup-alternatives")
+                        .firstOrNull { it.getStringProperty("id") == source.cafe.venue.id.toString() }
+                    val point = cafe?.geometry() as? Point
+                    if (point != null) {
+                        val pixel = loaded.projection.toScreenLocation(LatLng(point.latitude(), point.longitude()))
+                        pin = Offset(pixel.x, pixel.y)
+                    }
+                }
+            }
+            pin != null
+        }
+        mapNode.performTouchInput { click(checkNotNull(pin)) }
         compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.selectedId == source.cafe.venue.id }
+        compose.onNodeWithTag("results-panel-toggle").performClick()
         compose.onNodeWithTag("venue-2").assertIsSelected()
         compose.onNodeWithTag("directions").performClick()
         compose.runOnIdle { assertEquals(source.cafe.venue.point, directions) }
+
+        compose.runOnIdle { map.get().moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(-6.95, 107.75), 14.0)) }
+        compose.onNodeWithTag("category-picker").performClick()
+        compose.onNodeWithTag("category-CAFE").performClick()
+        val expandedMap = RectF(0f, backBottom - mapBounds.top, mapBounds.width, top("results-panel-toggle") - mapBounds.top)
+        compose.waitUntil(10_000) {
+            var visible = false
+            compose.runOnUiThread {
+                visible = map.get().queryRenderedFeatures(expandedMap, "meetup-center").any {
+                    it.getStringProperty("id") == source.cafe.venue.id.toString()
+                }
+            }
+            visible
+        }
     }
 
     @Test
@@ -624,6 +740,7 @@ class MeetupFlowTest {
             }
         }
         compose.onNodeWithTag("compare-venues").performClick()
+        compose.onNodeWithTag("results-panel-toggle").performClick()
         compose.onNodeWithTag("venue-5").assertIsSelected()
         back.assertTouchHeightIsEqualTo(48.dp).assertTouchWidthIsEqualTo(48.dp).performClick()
         val removeDewi = compose.onNodeWithContentDescription(context.getString(R.string.remove_friend, "Dewi"))
