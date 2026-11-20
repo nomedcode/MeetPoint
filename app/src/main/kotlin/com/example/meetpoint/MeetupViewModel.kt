@@ -69,9 +69,10 @@ internal val RankedVenue.hasLongTrip get() = longestTrip > 7_200
 
 /**
  * Each friend adds one per-node cost array to the search (about 6.9 MB in Jabodetabek). Eight friends
- * keep the engine within the 150 MB budget measured by PerformanceSmokeTest.
+ * peaked at 146.1 MB against the 150 MB budget and missed the 2 s search budget under load, so the
+ * cap is six (138.2 MB and 1.39 s measured by PerformanceSmokeTest).
  */
-internal const val MAX_FRIENDS = 8
+internal const val MAX_FRIENDS = 6
 
 internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel() {
     private val current = MutableStateFlow<MeetupState>(MeetupState.Home)

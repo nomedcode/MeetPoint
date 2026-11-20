@@ -196,12 +196,12 @@ class MeetupViewModelTest {
     }
 
     @Test
-    fun capsFriendsButKeepsEditingAvailable() = scenario { model, _ ->
+    fun capsFriendsAtSixButKeepsEditingAvailable() = scenario { model, _ ->
         model.selectArea(City.JABODETABEK)
         val start = StartPoint("Monas", jakarta)
-        repeat(MAX_FRIENDS) { add(model, "Friend $it", start) }
+        repeat(6) { add(model, "Friend $it", start) }
         val full = assertIs<MeetupState.Friends>(model.state.value)
-        assertEquals(MAX_FRIENDS, full.friends.size)
+        assertEquals(6, full.friends.size)
         assertFalse(full.canAddFriend)
         model.openAddFriend()
         assertIs<MeetupState.Friends>(model.state.value)

@@ -28,7 +28,7 @@ kit's map-and-panel language. Dial: ENERGY 1 / RHYTHM 1 / MOTION 1.
 - No drag handle: the panel is not draggable, and a handle would promise a gesture that does
   nothing.
 - Venue cards stay a vertical list rather than the kit's sideways cards. A card holds one ETA per
-  friend (up to 8), which does not fit a narrow card, and the spec orders cards by the engine's
+  friend (up to 6), which does not fit a narrow card, and the spec orders cards by the engine's
   ranking from top to bottom.
 
 ## Color

@@ -35,11 +35,11 @@ class PerformanceSmokeTest {
     @Test
     fun jabodetabekCafes() = measure(City.JABODETABEK, jabodetabekFriends, VenueCategory.CAFE)
 
-    /** The friend cap's memory case: eight friends plus both road start indexes held at once. */
+    /** The friend cap's memory case: six friends plus both road start indexes held at once. */
     @Test
-    fun jabodetabekEightFriendsWithStartIndexes() = measure(
+    fun jabodetabekSixFriendsWithStartIndexes() = measure(
         City.JABODETABEK,
-        jabodetabekFriends + jabodetabekFriends.map { it.copy(mode = if (it.mode == TravelMode.CAR) TravelMode.MOTORBIKE else TravelMode.CAR) },
+        jabodetabekFriends + jabodetabekFriends.take(2).map { it.copy(mode = if (it.mode == TravelMode.CAR) TravelMode.MOTORBIKE else TravelMode.CAR) },
         withStartIndexes = true,
         searchBudgetMs = 2_000,
     )
