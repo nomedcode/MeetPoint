@@ -12,11 +12,13 @@ and nobody travels more than 10.0 km. Read via
 https://www.instagram.com/reel/DflXKs1nIwS/embed/captioned/ (the main URL is login-walled, and the video
 frames were not readable).
 
-**Scope change (2026-11-19).** The user narrowed the demo to Bandung only, with motorbike and car.
-Transit is out of scope, and the earlier city's data, tests and docs are removed. The interview
-answers, confirmed assumptions and verified facts below are kept as recorded; the design sections
-reflect the new scope.
-The 1.44 road congestion factor from the earlier calibration is reused for Bandung as an assumption.
+**Current demo scope.** Friends meet in Bandung or Jabodetabek and travel by motorbike or car.
+Each meetup uses one area. The organizer can filter places to eat, drink or meet. The fairest
+matching venue is the center dot, with up to four reachable alternatives less than 1 km away in
+straight-line distance. The [specification](spec.md) defines the current requirements. The
+interview answers, confirmed assumptions and verified facts below are kept as recorded.
+The 1.44 road congestion factor from the Jabodetabek calibration is reused for Bandung as an
+assumption.
 
 **Why.** MeetPoint brings the meetup search to friend groups through a Kotlin Android app.
 
@@ -156,8 +158,8 @@ template already includes. No Play Services.
 
 ### 2. City data
 
-`pipeline` builds these files and they ship in the APK assets for the demo. There is one set for
-`bandung`, cut from the Java extract by bounding box.
+`pipeline` builds one set of these files for each of `bandung` and `jabodetabek` using the Java
+extract and the area's bounding box. Both sets ship in the demo APK.
 
 - **`roads.bin`:** a CSR graph stored in primitive arrays.
   - Nodes are lat/lon as E6 ints. Each edge has a target, a length in metres, and travel seconds per
@@ -168,8 +170,8 @@ template already includes. No Play Services.
   - Speeds are free-flow by road class, times one tunable congestion factor, and ETAs say "estimated".
     The factor is calibrated by spot-checking about 10 routes against Google Maps by hand, with the
     results recorded in the docs.
-- **`venues.bin`:** OSM `shop=mall` and `amenity=cafe|restaurant|fast_food|food_court`, each with a
-  name, a category and a snapped node.
+- **`venues.bin`:** Named OSM malls, cafés, restaurants, fast-food eateries, food courts, bars and
+  pubs. Each venue has a name, category, coordinates and a snapped node.
 - **`places.bin`:** an offline gazetteer of named POIs, stations, campuses and `place=*` for search.
   Android `Geocoder` is the fallback when there's no match.
 - **Spike:** size and load time are measured on a 3 GB-RAM emulator in week 1. Only one city is in
@@ -177,14 +179,15 @@ template already includes. No Play Services.
 
 ### 3. Engine: fair search
 
-- **Objective.** Choose venues by minimax (the shortest longest trip), with total time as the
-  tie-break. Return up to 5 venues (at least 3 when the city has them), each at least ~300 m apart.
-- **Road and walk friends (the reel's trick).** Run one Dijkstra per friend, all advanced in lockstep
-  from a single global min-heap.
-  - A node is complete once every friend's search has settled it. Its score is the time of its last
-    settle.
-  - Venues complete in score order, so the search stops at the 5th complete venue, and no friend
-    explores beyond that radius.
+- **Objective.** Rank matching venues that everyone can reach by the shortest longest estimated
+  trip, then by total trip time and stable venue ID. The winner marks the center dot.
+- **Nearby alternatives.** Apply the same category and ranking rules. Show up to four additional
+  venues strictly under 1 km from the winner, measured between their venue coordinates. Venues on
+  the same block can appear together.
+- **Road search.** Run one Dijkstra per friend in lockstep from a single global min-heap.
+  - A node is complete once every friend's search has settled it. Its score is the last settle time.
+  - Process all venues with the same score before choosing results at that score. Stop after the
+    full score that yields four eligible alternatives, or when the search is exhausted.
   - The "one by one" count (k separate searches) is computed only in visualize mode, for the
     comparison stat.
 - **Output.** Venues with each friend's ETA, plus stats (roads checked). When visualize mode opens,
@@ -192,9 +195,11 @@ template already includes. No Play Services.
 
 ### 4. App screens and visualize mode
 
-- **Flow:** Home → Add friend (search, tap the map or GPS; name; mode) → Friends list (+ Invite via
-  WhatsApp) → Result (venue cards with each ETA, a map, and Directions opening a Google Maps URL) →
-  Share result.
+- **Flow.** Choose Bandung or Jabodetabek on Home, then add friends by search, map tap or GPS.
+  Pick a travel mode for each friend. The Friends list offers WhatsApp invites at M3.
+  Compare Venues offers a category filter, a map with the center dot and nearby venue pins, and
+  ranked venue cards with each friend's ETA. Directions opens a Google Maps URL. Share result
+  sends the selected venue at M3.
 - **Visualize toggle** on the Result screen:
   - It replays the trace over about 3 seconds, one colour per friend.
   - The winning venue pulses when all the waves arrive.
@@ -208,7 +213,8 @@ template already includes. No Play Services.
 ### 5. Invites: WhatsApp round-trip, no database
 
 1. The organizer taps Invite, and the share sheet sends this to WhatsApp:
-   `https://<project>.web.app/j#v=1&c=bandung&g=<group>`
+   `https://<project>.web.app/j#v=1&c=<area>&g=<group>`, with `bandung` or `jabodetabek` as the
+   area.
 2. The friend opens it. An App Link opens MeetPoint if it's installed, otherwise the static page
    loads. They pick a spot (browser geolocation or a tap on the map) and a travel mode.
 3. The page shares a reply link back through the share sheet:
@@ -235,9 +241,12 @@ security review.
 
 | Case | Behaviour |
 |---|---|
-| Spot outside Bandung | "MeetPoint covers Bandung for now" |
+| Spot outside the selected area | Ask for a starting point inside the selected area |
 | Spot on a disconnected road piece | Snap to the nearest node in the main connected component |
-| Someone is more than 2 h from every venue | Show the best spot with a warning |
+| The winner has a longest trip over 2 h | Show the winner with a warning |
+| Venues are jointly reachable but none match the filter | Offer to broaden the filter |
+| No venue is jointly reachable | Offer to edit starting points or modes |
+| The winner has no nearby alternatives | Show the winner and its ETAs |
 | Map tiles fail (offline) | The results list still works; the map area shows "Map unavailable" |
 | Location permission denied | Fall back to search or tap-the-map |
 | `Geocoder` missing | Offline place search only |
@@ -246,11 +255,12 @@ security review.
 ### 7. Testing and docs (graded)
 
 - **Engine tests:**
-  - hand-built graphs with known answers
+  - hand-built graphs for category filtering, strict radius, same-block alternatives and a winner
+    without alternatives
   - minimax cross-checked by brute force on random small graphs
   - `LinkCodec` test vectors, also run by the web page's JS test
-- **Golden test (Bandung):** four friends at selected landmarks, with the
-  distance metric. The engine's venue and longest trip are checked against the map, then pinned.
+- **Golden tests (both areas).** Use four friends at landmarks chosen for each area and the
+  distance metric. Check the engine's venue and longest trip against the map before pinning them.
 - **Coverage:** tests first, with 80%+ coverage on `engine` and `pipeline` logic via Kover.
 - **App:** ViewModel unit tests, a Compose UI test of the main flow, and a manual demo checklist on a
   3 GB-RAM emulator (plus a real phone if one is available).
@@ -266,7 +276,7 @@ security review.
 | Week | Dates | Deliverable |
 |---|---|---|
 | 1 | Nov 19–25 | Repo + Gradle; `pipeline` for roads; `engine` fair search + tests; size/memory spike |
-| 2 | Nov 26–Dec 2 | Bandung city data; app: add friends, modes, result + map + Google Maps handoff → **M1** |
+| 2 | Nov 26–Dec 2 | Both area data sets, app area and category selectors, fair venue and nearby alternatives, map and directions → **M1** |
 | 3 | Dec 3–9 | Visualize mode → **M2** |
 | 4 | Dec 10–16 | WhatsApp round-trip invites + web pages → **M3** |
 | 5 | Dec 17–23 | Buffer for demo hardening: fix M1–M3 defects, repeat the 3 GB checks → **M4** |

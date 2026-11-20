@@ -2,16 +2,16 @@
 
 ## Objective and demo scope
 
-MeetPoint helps a group of friends choose a real venue in their metro area where the person with
-the longest estimated trip travels for the least time. The organizer can enter everyone's
-starting point or collect replies through WhatsApp. Friends choose their travel modes individually.
+MeetPoint helps a group of friends find a fair place to eat, drink or meet in Bandung or
+Jabodetabek. It recommends the venue that minimizes the longest estimated trip and shows nearby
+alternatives. The organizer selects one area per meetup and can enter everyone's starting point or
+collect replies through WhatsApp. Friends choose their travel modes individually.
 
 Deliver a working Android APK for a campus demo by **2026-12-31**. The target is a budget phone with
-3–4 GB RAM. The planned demo covers motorbike and car in Bandung. The app supports Bahasa Indonesia
-and English. Routing
-and venue ranking run on the organizer's phone with bundled data. Use free-tier infrastructure
-without a card or backend for meetup data. The product decisions and dated research are in the
-[design brief](design.md).
+3–4 GB RAM. The demo supports motorbike and car in both areas. The app supports Bahasa Indonesia
+and English. Routing and venue ranking run on the organizer's phone with bundled data. Use
+free-tier infrastructure without a card or backend for meetup data. The product decisions and
+dated research are in the [design brief](design.md).
 
 ## 1. Architecture
 
@@ -28,14 +28,14 @@ and the app has no Play Services dependency or Firebase SDK. See the [design bri
 
 ## 2. City data
 
-Cut Bandung by bounding box from the Geofabrik Java extract. Package the generated
-files as APK assets and keep only one city's data in memory at a time. Regenerate city assets
-through the pipeline. [Geofabrik Java extract](https://download.geofabrik.de/asia/indonesia/java.html)
+Cut Bandung and Jabodetabek by their bounding boxes from the Geofabrik Java extract. Package both
+sets of generated files as APK assets and keep only the selected area's data in memory. Regenerate
+city assets through the pipeline. [Geofabrik Java extract](https://download.geofabrik.de/asia/indonesia/java.html)
 
 | File | Contents and behavior |
 | --- | --- |
 | `roads.bin` | A compressed sparse row graph in primitive arrays. Store node coordinates as E6 integers, and edge targets, lengths in metres, and travel seconds for car, motorbike and walking. Use a sentinel for a mode that cannot traverse an edge. Merge degree-two chains while preserving allowed routes and costs. Keep simplified drawing geometry separate. |
-| `venues.bin` | Named OSM malls, cafés, restaurants, fast-food places and food courts. Store the name, category and snapped road node for each venue. |
+| `venues.bin` | Named OSM cafés, restaurants, fast-food eateries, food courts, bars, pubs and malls. Store the name, category, coordinates and snapped road node for each venue. |
 | `places.bin` | An offline search index of named points of interest, stations, campuses and `place=*` entries. Try Android `Geocoder` when the local search has no match. Use its asynchronous API on API 33 and later. |
 
 Honor OSM access tags and direction. Cars may use toll motorways where allowed. Block motorbikes
@@ -46,37 +46,45 @@ and engine memory on a 3 GB RAM emulator in week 1. Apply the attribution rules 
 
 ## 3. Venue selection and estimated times
 
-Rank venues that every friend can reach by `(longest trip, total trip time)` in ascending order,
-using each friend's fastest estimated trip to the venue. Return up to five venues, accepting each
-in rank order only if it is at least about 300 metres from every venue already accepted. Return
-at least three when three or more venues survive these rules. Display the available venues if
-fewer qualify. Compare travel times at engine precision before rounding for display.
+Search all supported venue categories by default. The organizer can narrow the search by category.
+Among matching venues that every friend can reach in the selected area, rank by
+`(longest trip, total trip time)` in ascending order using each friend's fastest estimated trip
+to the venue. Break any remaining tie by stable venue ID. The top-ranked venue is the winner and
+defines the map's center dot.
+
+Show up to four other matching, jointly reachable venues strictly less than 1,000 metres in
+straight-line distance from the winner. Measure between venue coordinates. Rank the alternatives
+by the same rule and allow venues on the same block to appear together. Show the winner even when
+there are no alternatives. Compare distances and travel times before rounding for display.
 
 1. Start one Dijkstra search per friend. Maintain each friend's distances separately and advance
    the searches using one global min-heap ordered by travel time. Use the road edges permitted by
    that friend's mode.
 2. A venue becomes eligible for ranking when every friend's shortest time to it is settled. The
-   last settle gives its longest trip. Process all venues with that score and order them by total
-   trip time before applying the spacing rule. Use a consistent tie order when both scores match.
-3. Stop when five venues have been accepted after processing the full cutoff score, or when the
-   search is exhausted. Venues that violate spacing or are unreachable for anyone do not count
-   toward five. This permits an early stop while preserving the total-time tie-break.
+   last settle gives its longest trip. Process each full group with the same longest trip in order
+   of total trip time and then venue ID. The first matching venue is the winner.
+3. After choosing the winner, consider the remaining venues in rank order and add those that match
+   the category and radius. Continue until four alternatives are found or the search is exhausted.
+   Process the full longest-trip score at the cutoff to preserve tie order.
 4. Return the ranked venues, each friend's estimated ETA and the road-check count. On request,
    rerun deterministically for the replay trace `(edge, friend, time)`. Compute the comparison
    count for separate searches only in visualize mode.
 
 ## 4. Android flow and visualization
 
-The organizer starts on Home and opens **Add a Friend**. Place the map above the form. The form
-collects the friend's name and shows the selected starting point. Searching places, tapping the map
-and using current location all update that same point. The organizer then chooses the friend's
-travel mode and adds them to the Friends list. At M3 the list also offers **Invite via WhatsApp**.
+The organizer selects Bandung or Jabodetabek on Home before opening **Add a Friend**. Place the
+map above the form. The form collects the friend's name and shows the selected starting point.
+Searching places, tapping the map and using current location all update that same point. The
+organizer then chooses the friend's travel mode and adds them to the Friends list. At M3 the list
+also offers **Invite via WhatsApp**.
 
-**Compare Venues** shows a map with ranked venue pins above the venue cards. Lead each card with the
-longest estimated trip, then show the venue name and each friend's ETA. Label the times as estimated
-and display the cards in the engine's order, including its total-time tie-break. Tapping a card or
-pin selects the same venue. **Directions** opens its Google Maps URL. Keep the cards and ETAs usable
-when map tiles are unavailable. At M3, **Share result** shares the selected venue with the group.
+**Compare Venues** offers a venue category filter and shows the winner as the center dot, with
+nearby alternatives marked on the map above the venue cards. Lead each card with the longest
+estimated trip, then show the venue name and each friend's ETA. Label the times as estimated and
+display the cards in the engine's order. Changing the category filter recomputes the winner and
+its alternatives. Tapping a card or pin selects the same venue. **Directions** opens its Google Maps
+URL. Keep the cards and ETAs usable when map tiles are unavailable. At M3, **Share result** shares
+the selected venue with the group.
 Use the map and panel structure as a layout reference for the Material 3 screens.
 [Wannathis Taxi App UI Kit preview](https://taxi-kit.wannathis.one/preview)
 
@@ -114,10 +122,12 @@ Basemap requests, optional geocoding, directions and WhatsApp sharing use extern
 
 | Condition | Expected behavior |
 | --- | --- |
-| A spot is outside Bandung | Show “MeetPoint covers Bandung for now.” |
+| A spot is outside the selected area | Ask the organizer to choose a starting point inside the selected area. |
 | A starting spot snaps to a disconnected road fragment | Snap to the nearest node in the main connected component. |
-| The best jointly reachable venue has a longest trip over two hours | Show the best venue with a warning that at least one trip will take more than two hours. This covers cases where a friend is more than two hours from every venue. |
+| The winner has a longest trip over two hours | Show the winner with a warning that at least one trip will take more than two hours. |
+| A venue is reachable by everyone, but none match the category filter | Show an empty result and let the organizer broaden the filter. |
 | No venue is reachable by everyone | Show a clear empty result and let the organizer edit locations or modes. |
+| The winner has no qualifying nearby alternatives | Show the winner and its ETAs. |
 | Map tiles are unavailable | Keep the results list usable and show “Map unavailable” in the map area. |
 | Location permission is denied | Offer search or map tapping. |
 | Geocoder is unavailable | Use offline place search. |
@@ -127,11 +137,11 @@ Basemap requests, optional geocoding, directions and WhatsApp sharing use extern
 
 | Check | Pass condition |
 | --- | --- |
-| Search correctness | Hand-built graphs cover mixed modes, unreachable venues, spacing and ties at the cutoff. Compare the lockstep result against independent shortest paths and brute-force ranking on random small graphs. |
-| Bandung golden test | In a distance-only test, four friends starting at selected landmarks produce a pinned venue and longest trip. Check the result against the map before pinning it. Demo ranking continues to use estimated time. |
+| Search correctness | Hand-built graphs cover mixed modes, unreachable venues, category filtering, ties at the cutoff and a winner with no alternatives. Include two eligible alternatives on the same block, an eligible alternative just inside the radius and an otherwise eligible venue at exactly 1,000 metres that is excluded. Compare the lockstep result against independent shortest paths and brute-force ranking on random small graphs. |
+| Golden tests in both areas | For each area, a distance-only test uses four friends at selected landmarks and pins the winning venue and longest trip after checking them against the map. Demo ranking continues to use estimated time. |
 | Data and links | Run the same valid and invalid JSON link vectors through Kotlin and JavaScript. Verify on-device reply import and that session data expires by 24 hours. |
-| Android behavior | Run ViewModel unit tests, a Compose UI test of the main flow, and the manual demo checklist on a 3 GB RAM emulator. Repeat on a real phone if one is available. Verify bilingual strings, fallback behavior, visualization and the invite round trip. |
-| Performance | On the 3 GB RAM emulator, load a city in at most 2 s, run a four-friend road search in at most 1 s, and keep engine memory at or below 150 MB. Record measured results and the demo assets' size. |
+| Android behavior | Run ViewModel unit tests, a Compose UI test of the main flow, and the manual demo checklist on a 3 GB RAM emulator. Verify area selection, category changes that recompute the center dot and alternatives, bilingual strings, fallback behavior, visualization and the invite round trip. Repeat on a real phone if one is available. |
+| Performance | On the 3 GB RAM emulator, verify both areas can load in at most 2 s, run a four-friend road search in at most 1 s, and keep engine memory at or below 150 MB. Record measured results and both asset sets' sizes. |
 
 Write tests first. Use JUnit 5 and `kotlin.test` for JVM tests and enforce at least 80% Kover
 coverage on logic in `engine` and `pipeline`. Once the Gradle build exists, run these commands from
@@ -154,7 +164,7 @@ coverage output, review the Kotlin code, and security-review `LinkCodec` changes
 | Dates in 2026 | Deliverable |
 | --- | --- |
 | Nov 19–25 | Set up Gradle, build road data and the fair-search engine, test them, and measure size and memory. |
-| Nov 26–Dec 2 | **M1** switches the city data to Bandung and delivers the Android road-mode flow, including results, map and directions. |
+| Nov 26–Dec 2 | **M1** delivers city data and the Android road-mode flow for Bandung and Jabodetabek, including venue filtering, the center dot and nearby alternatives, the map and directions. |
 | Dec 3–9 | **M2** adds the search replay and road-check comparison. |
 | Dec 10–16 | **M3** adds WhatsApp round-trip invites, verified App Links and static web pages. |
 | Dec 17–23 | **M4** is a buffer for demo hardening: fix defects found in M1–M3 and repeat the 3 GB performance checks. |
@@ -171,8 +181,8 @@ work.
 
 ## Open implementation decisions
 
-- Set the Bandung bounding box, road speed table, venue spacing measurement, and the golden-test
-  landmarks and tolerances before fixing the corresponding fixtures.
+- Confirm both bounding boxes, the road speed table, and each area's golden-test landmarks and
+  tolerances before fixing the corresponding fixtures.
 - Define what counts as a road check and the stopping rule for the separate-search baseline
   before comparing it with the lockstep replay in M2.
 - Finalize the version 1 link contract before M3. Decide how a reply identifies its target meetup,
