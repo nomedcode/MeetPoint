@@ -561,6 +561,58 @@ class MeetupViewModelTest {
     }
 
     @Test
+    fun streetLookupDoesNotBlockReplayAndSkipsMissingOrFailedAddresses() = scenario { model, source ->
+        addTwo(model)
+        val venues = (1L..4L).map { ranked(it) }
+        source.rankResult = SearchResult(venues, 3, true)
+        source.replayResult = replayDisplay()
+        source.deferStreets = true
+        model.showResults()
+        runCurrent()
+        assertEquals(venues, model.results.venues)
+        assertFalse(model.results.busy)
+        assertTrue(model.results.venueStreets.isEmpty())
+
+        model.setVisualize(true)
+        runCurrent()
+        val ready = assertIs<ReplayState.Ready>(model.results.replay)
+        model.replayFinished(ready.display, "routes")
+        source.pendingStreets.getValue(1L).single().resume(null)
+        runCurrent()
+        source.pendingStreets.getValue(2L).single().resumeWith(Result.failure(java.io.IOException()))
+        runCurrent()
+        source.pendingStreets.getValue(3L).single().resume("  ")
+        runCurrent()
+        source.pendingStreets.getValue(4L).single().resume("Jalan Braga")
+        advanceUntilIdle()
+        assertEquals(mapOf(4L to "Jalan Braga"), model.results.venueStreets)
+        assertEquals(ReplayState.Finished("routes"), model.results.replay)
+        assertEquals(venues.map { it.venue }, source.streetVenues)
+    }
+
+    @Test
+    fun ignoresStreetResultsAfterCategoryChangeOrLeavingResults() = scenario { model, source ->
+        addTwo(model)
+        val venue = ranked(1)
+        source.rankResult = SearchResult(listOf(venue), 3, true)
+        source.deferStreets = true
+        model.showResults()
+        runCurrent()
+        val firstVisit = source.pendingStreets.getValue(1L).single()
+        model.setCategory(VenueCategory.CAFE)
+        runCurrent()
+        val categoryLookup = source.pendingStreets.getValue(1L).last()
+        model.back()
+        model.showResults()
+        runCurrent()
+        source.pendingStreets.getValue(1L).last().resume("Jalan Baru")
+        categoryLookup.resume("Old category")
+        firstVisit.resume("Old visit")
+        advanceUntilIdle()
+        assertEquals(mapOf(1L to "Jalan Baru"), model.results.venueStreets)
+    }
+
+    @Test
     fun nearestNodeCanDepartTowardMainRoadsForSelectedMode() {
         val car = RoadStartIndex(roads(), TravelMode.CAR)
         val motorbike = RoadStartIndex(roads(), TravelMode.MOTORBIKE)
@@ -628,12 +680,15 @@ class MeetupViewModelTest {
         var fail = false
         var deferRanks = false
         var deferReplay = false
+        var deferStreets = false
         var replayResult: ReplayDisplay? = null
         var rankFailures = 0
         var rankResult = SearchResult(emptyList(), 0, false)
         val categories = mutableListOf<Set<VenueCategory>>()
         val pendingRanks = mutableListOf<Continuation<SearchResult>>()
         val pendingReplays = mutableListOf<Continuation<ReplayDisplay>>()
+        val streetVenues = mutableListOf<Venue>()
+        val pendingStreets = mutableMapOf<Long, MutableList<Continuation<String?>>>()
 
         override suspend fun lookup(city: City, query: String): PlaceLookup =
             if (deferLookup) suspendCoroutine { pendingLookup = it } else lookup
@@ -655,5 +710,12 @@ class MeetupViewModelTest {
         }
         override suspend fun replay(city: City, friends: List<Origin>, categories: Set<VenueCategory>): ReplayDisplay =
             if (deferReplay) suspendCoroutine { pendingReplays.add(it) } else checkNotNull(replayResult)
+        override suspend fun venueStreet(venue: Venue): String? =
+            if (deferStreets) {
+                streetVenues.add(venue)
+                suspendCoroutine { pendingStreets.getOrPut(venue.id, ::mutableListOf).add(it) }
+            } else {
+                null
+            }
     }
 }
