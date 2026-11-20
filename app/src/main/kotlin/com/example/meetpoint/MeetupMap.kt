@@ -1,15 +1,20 @@
 package com.example.meetpoint
 
+import android.content.res.Configuration
 import android.graphics.RectF
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,9 +25,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -37,12 +48,14 @@ import com.example.meetpoint.engine.data.PointE6
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.PropertyFactory.circleColor
+import org.maplibre.android.style.layers.PropertyFactory.circleOpacity
 import org.maplibre.android.style.layers.PropertyFactory.circleRadius
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
@@ -50,14 +63,20 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
+import java.util.Locale
 
-private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
+private const val STYLE_URL = "https://tiles.openfreemap.org/styles/positron"
+private const val DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
 private const val SOURCE_ID = "meetup-points"
+private const val HALO_LAYER = "meetup-halo"
 private const val PIN_LAYER = "meetup-alternatives"
 private const val CENTER_LAYER = "meetup-center"
 private const val SELECTED_LAYER = "meetup-selected"
 private const val START_LAYER = "meetup-start"
 private const val PIN_TOUCH_DP = 24f
+
+/** How much of the map's bottom edge a panel covers. Map notices and attribution stay above it. */
+internal val LocalMapBottomInset = staticCompositionLocalOf { 0.dp }
 
 /** Hosts MapLibre for a meetup. Style, tile or network failures show a notice; the caller's cards stay usable. */
 @Composable
@@ -65,14 +84,28 @@ internal fun MeetupMap(
     scene: MapScene,
     tapMap: (PointE6) -> Unit,
     selectVenue: (Long) -> Unit,
-    styleUrl: String = STYLE_URL,
+    styleUrl: String = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) DARK_STYLE_URL else STYLE_URL,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val statusBarPx = WindowInsets.statusBars.getTop(density)
+    val attributionAlignment = if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+        Alignment.BottomCenter
+    } else {
+        Alignment.BottomStart
+    }
+    val inset = LocalMapBottomInset.current
+    val accent = MaterialTheme.colorScheme.primary.hex()
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant.hex()
+    val ring = MaterialTheme.colorScheme.onSurface.hex()
+    val outline = MaterialTheme.colorScheme.surface.hex()
+    val infoTint = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val onTap by rememberUpdatedState(tapMap)
     val onSelect by rememberUpdatedState(selectVenue)
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
+    var styleRequested by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var offline by remember { mutableStateOf(false) }
     val description = stringResource(R.string.map_description)
@@ -102,6 +135,7 @@ internal fun MeetupMap(
         }
     }
 
+    // The style and pin colors are set when the view is created. Theme changes recreate the activity.
     DisposableEffect(view, lifecycle) {
         val failure = MapView.OnDidFailLoadingMapListener { failed = true }
         view.addOnDidFailLoadingMapListener(failure)
@@ -118,6 +152,10 @@ internal fun MeetupMap(
         lifecycle.addObserver(observer)
         view.getMapAsync { loaded ->
             loaded.uiSettings.isRotateGesturesEnabled = false
+            // The logo collided with the attribution text; MapLibre's license does not require it.
+            loaded.uiSettings.isLogoEnabled = false
+            loaded.uiSettings.attributionGravity = Gravity.BOTTOM or Gravity.END
+            loaded.uiSettings.setAttributionTintColor(infoTint)
             loaded.addOnMapClickListener { latLng ->
                 val screen = loaded.projection.toScreenLocation(latLng)
                 val reach = PIN_TOUCH_DP * view.resources.displayMetrics.density
@@ -131,23 +169,6 @@ internal fun MeetupMap(
                 }
                 true
             }
-            loaded.setStyle(styleUrl) { ready ->
-                ready.addSource(GeoJsonSource(SOURCE_ID, FeatureCollection.fromFeatures(emptyList())))
-                ready.addLayer(pointLayer(PIN_LAYER, "alternative", "#1E88E5", 7f))
-                ready.addLayer(pointLayer(CENTER_LAYER, "winner", "#D81B60", 10f))
-                ready.addLayer(pointLayer(START_LAYER, "start", "#43A047", 8f))
-                ready.addLayer(
-                    CircleLayer(SELECTED_LAYER, SOURCE_ID)
-                        .withFilter(Expression.eq(Expression.get("selected"), Expression.literal("true")))
-                        .withProperties(
-                            circleRadius(14f),
-                            circleColor("rgba(0,0,0,0)"),
-                            circleStrokeColor("#212121"),
-                            circleStrokeWidth(3f),
-                        ),
-                )
-                style = ready
-            }
             map = loaded
         }
         onDispose {
@@ -160,12 +181,56 @@ internal fun MeetupMap(
     }
 
     val loadedMap = map
-    LaunchedEffect(loadedMap, scene.city) {
-        loadedMap?.moveCamera(CameraUpdateFactory.newLatLngZoom(scene.city.center(), scene.city.zoom()))
+    // An offline launch can use a cached style. Retry an unfinished load when connectivity returns.
+    LaunchedEffect(loadedMap, offline) {
+        if (loadedMap == null || style != null || offline && styleRequested) return@LaunchedEffect
+        styleRequested = true
+        loadedMap.setStyle(styleUrl) { ready ->
+            ready.addSource(GeoJsonSource(SOURCE_ID, FeatureCollection.fromFeatures(emptyList())))
+            // The halo marks the two points that matter: where a friend starts and where everyone meets.
+            ready.addLayer(
+                CircleLayer(HALO_LAYER, SOURCE_ID)
+                    .withFilter(Expression.any(kindIs("winner"), kindIs("start")))
+                    .withProperties(circleRadius(22f), circleColor(accent), circleOpacity(0.25f)),
+            )
+            ready.addLayer(pointLayer(PIN_LAYER, "alternative", muted, outline, 7f))
+            ready.addLayer(pointLayer(CENTER_LAYER, "winner", accent, outline, 10f))
+            ready.addLayer(pointLayer(START_LAYER, "start", accent, outline, 8f))
+            ready.addLayer(
+                CircleLayer(SELECTED_LAYER, SOURCE_ID)
+                    .withFilter(Expression.eq(Expression.get("selected"), Expression.literal("true")))
+                    .withProperties(
+                        circleRadius(14f),
+                        circleColor("rgba(0,0,0,0)"),
+                        circleStrokeColor(ring),
+                        circleStrokeWidth(3f),
+                    ),
+            )
+            style = ready
+            failed = false
+        }
     }
+    val insetPx = with(density) { inset.roundToPx() }
+    val marginPx = with(density) { 8.dp.roundToPx() }
+    LaunchedEffect(loadedMap, insetPx) {
+        loadedMap?.uiSettings?.setAttributionMargins(0, 0, marginPx, insetPx + marginPx)
+    }
+    val city = scene.city
     val winner = scene.venues.firstOrNull()?.point
-    LaunchedEffect(loadedMap, winner) {
-        if (winner != null) loadedMap?.moveCamera(CameraUpdateFactory.newLatLngZoom(winner.latLng(), 14.0))
+    LaunchedEffect(loadedMap, city, winner, scene.ranking, statusBarPx) {
+        if (scene.ranking) return@LaunchedEffect
+        loadedMap?.moveCamera(
+            when {
+                winner != null -> CameraUpdateFactory.newLatLngZoom(winner.latLng(), 14.0)
+                city != null -> CameraUpdateFactory.newLatLngZoom(city.center(), city.zoom())
+                else -> {
+                    val overviewPx = with(density) { 48.dp.roundToPx() }
+                    CameraUpdateFactory.newLatLngBounds(
+                        allAreas(), overviewPx, overviewPx + statusBarPx, overviewPx, overviewPx + insetPx,
+                    )
+                }
+            },
+        )
     }
     LaunchedEffect(style, scene) {
         style?.getSourceAs<GeoJsonSource>(SOURCE_ID)?.setGeoJson(scene.features())
@@ -173,37 +238,49 @@ internal fun MeetupMap(
 
     Box(Modifier.fillMaxSize().testTag("meetup-map").semantics { contentDescription = description }) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
-        if (failed || offline) {
-            // A top banner keeps any cached map content visible beneath it.
+        Box(Modifier.fillMaxSize().padding(bottom = inset)) {
+            if (failed || offline) {
+                // Keep the notice above the attribution near the bottom of the visible map.
+                MapNote(R.string.map_unavailable, Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp))
+            } else if (style == null) {
+                MapNote(R.string.map_loading, Modifier.align(Alignment.Center))
+            }
             Text(
-                stringResource(R.string.map_unavailable),
-                modifier = Modifier.align(Alignment.TopCenter)
-                    .padding(8.dp)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(12.dp),
-            )
-        } else if (style == null) {
-            Text(
-                stringResource(R.string.map_loading),
-                modifier = Modifier.align(Alignment.Center)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(12.dp),
+                stringResource(R.string.map_attribution),
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.align(attributionAlignment)
+                    .padding(start = 8.dp, end = 44.dp, bottom = 8.dp)
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.85f), MaterialTheme.shapes.small)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
-        Text(
-            stringResource(R.string.map_attribution),
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.align(Alignment.BottomEnd)
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.8f))
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-        )
     }
 }
 
-private fun pointLayer(id: String, kind: String, color: String, radius: Float) =
+@Composable
+private fun MapNote(@StringRes text: Int, modifier: Modifier) {
+    Text(
+        stringResource(text),
+        modifier = modifier.background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    )
+}
+
+private fun kindIs(kind: String) = Expression.eq(Expression.get("kind"), Expression.literal(kind))
+
+private fun pointLayer(id: String, kind: String, color: String, stroke: String, radius: Float) =
     CircleLayer(id, SOURCE_ID)
-        .withFilter(Expression.eq(Expression.get("kind"), Expression.literal(kind)))
-        .withProperties(circleRadius(radius), circleColor(color), circleStrokeColor("#FFFFFF"), circleStrokeWidth(2f))
+        .withFilter(kindIs(kind))
+        .withProperties(circleRadius(radius), circleColor(color), circleStrokeColor(stroke), circleStrokeWidth(2f))
+
+private fun Color.hex(): String = String.format(Locale.ROOT, "#%06X", 0xFFFFFF and toArgb())
+
+private fun allAreas(): LatLngBounds = LatLngBounds.from(
+    City.entries.maxOf { it.north } / 1e6,
+    City.entries.maxOf { it.east } / 1e6,
+    City.entries.minOf { it.south } / 1e6,
+    City.entries.minOf { it.west } / 1e6,
+)
 
 private fun MapScene.features(): FeatureCollection {
     val features = venues.mapIndexed { index, venue ->

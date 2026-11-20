@@ -1,23 +1,38 @@
 package com.example.meetpoint
 
+import android.view.View
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.meetpoint.engine.data.City
 import com.example.meetpoint.engine.data.PointE6
@@ -44,30 +59,52 @@ class MeetupFlowTest {
     fun addsFriendsAndShowsEstimatedEtas() {
         val source = FakeData()
         var directions: PointE6? = null
+        var mapMounts = 0
+        var mapAttachments = 0
         val model = MeetupViewModel(source)
         compose.setContent {
-            MaterialTheme {
+            MeetPointTheme {
                 MeetupScreen(
-                        model,
-                        requestLocation = model::locationDenied,
-                        openDirections = { directions = it },
-                        mapContent = { scene, tapMap, selectVenue ->
-                            Column(Modifier.testTag("test-map")) {
-                                if (scene.venues.isEmpty()) {
-                                    TextButton(onClick = { tapMap(source.start) }, modifier = Modifier.testTag("map-tap")) {
-                                        Text("Test start")
+                    model,
+                    requestLocation = model::locationDenied,
+                    openDirections = { directions = it },
+                    mapContent = { scene, tapMap, selectVenue ->
+                        DisposableEffect(Unit) {
+                            mapMounts++
+                            onDispose { }
+                        }
+                        // Centered so the screen's own map controls (the back button) never cover a fake pin.
+                        Column(
+                            Modifier.fillMaxSize().testTag("test-map"),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            AndroidView(
+                                factory = { context ->
+                                    object : View(context) {
+                                        override fun onAttachedToWindow() {
+                                            super.onAttachedToWindow()
+                                            mapAttachments++
+                                        }
                                     }
-                                } else {
-                                    Text(scene.venues.first().id.toString(), Modifier.testTag("map-winner"))
-                                    scene.venues.forEach { venue ->
-                                        TextButton(
-                                            onClick = { selectVenue(venue.id) },
-                                            modifier = Modifier.testTag("pin-${venue.id}"),
-                                        ) { Text(venue.name) }
-                                    }
+                                },
+                                modifier = Modifier.size(1.dp),
+                            )
+                            if (scene.venues.isEmpty()) {
+                                TextButton(onClick = { tapMap(source.start) }, modifier = Modifier.testTag("map-tap")) {
+                                    Text("Test start")
+                                }
+                            } else {
+                                Text(scene.venues.first().id.toString(), Modifier.testTag("map-winner"))
+                                scene.venues.forEach { venue ->
+                                    TextButton(
+                                        onClick = { selectVenue(venue.id) },
+                                        modifier = Modifier.testTag("pin-${venue.id}"),
+                                    ) { Text(venue.name) }
                                 }
                             }
-                        },
+                        }
+                    },
                 )
             }
         }
@@ -80,9 +117,14 @@ class MeetupFlowTest {
             compose.waitForIdle()
         }
         compose.onNodeWithTag("compare-venues").performClick()
+        compose.runOnIdle {
+            assertEquals("Map mounts across screen transitions", 1, mapMounts)
+            assertEquals("Native map attachments across screen transitions", 1, mapAttachments)
+        }
 
         // The engine ranks venue 5 first even though its longest trip is longer: the UI must not re-sort.
         compose.onNodeWithTag("venue-5").assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
         compose.onNodeWithTag("map-winner").assertTextEquals("5")
         assertTrue(top("venue-5") < top("venue-2"))
         assertCard(5, longest = 121, dewi = 121, rafi = 2, warning = true)
@@ -111,7 +153,7 @@ class MeetupFlowTest {
         var directions: PointE6? = null
         val model = MeetupViewModel(source)
         compose.setContent {
-            MaterialTheme {
+            MeetPointTheme {
                 MeetupScreen(
                     model,
                     requestLocation = model::locationDenied,
@@ -146,6 +188,40 @@ class MeetupFlowTest {
         compose.onNodeWithTag("category-CAFE").performClick()
         compose.onNodeWithTag("venue-5").assertDoesNotExist()
         compose.onNodeWithTag("venue-2").assertIsSelected()
+    }
+
+    @Test
+    fun iconBackButtonsAreLabelledAndReturn() {
+        val source = FakeData()
+        val model = MeetupViewModel(source)
+        compose.setContent {
+            MeetPointTheme {
+                MeetupScreen(model, requestLocation = {}, openDirections = {}, mapContent = { _, _, _ -> })
+            }
+        }
+        val back = compose.onNodeWithContentDescription(context.getString(R.string.back))
+        compose.onNodeWithTag("city-bandung").performClick()
+        compose.onNodeWithTag("open-add-friend").performClick()
+        back.assertTouchHeightIsEqualTo(48.dp).assertTouchWidthIsEqualTo(48.dp).performClick()
+        compose.onNodeWithTag("open-add-friend").assertIsDisplayed()
+
+        compose.runOnIdle {
+            for (name in listOf("Dewi", "Rafi")) {
+                model.openAddFriend()
+                model.setName(name)
+                model.tapMap(source.start)
+                model.addFriend()
+            }
+        }
+        compose.onNodeWithTag("compare-venues").performClick()
+        compose.onNodeWithTag("venue-5").assertIsSelected()
+        back.assertTouchHeightIsEqualTo(48.dp).assertTouchWidthIsEqualTo(48.dp).performClick()
+        val removeDewi = compose.onNodeWithContentDescription(context.getString(R.string.remove_friend, "Dewi"))
+        removeDewi.assertIsDisplayed().performClick()
+        removeDewi.assertDoesNotExist()
+        compose.onNodeWithTag("compare-venues").assertIsNotEnabled()
+        compose.onNodeWithText(context.getString(R.string.change_area)).performClick()
+        compose.onNodeWithTag("city-jabodetabek").assertIsDisplayed()
     }
 
     @Test
