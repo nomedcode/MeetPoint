@@ -35,6 +35,100 @@ class MeetupViewModelTest {
     private val station = StartPoint("Stasiun Bandung", bandung)
 
     @Test
+    fun backAsksBeforeDiscardingChangedDraftAndPreservesItOnCancel() = scenario { model, _ ->
+        model.selectArea(City.BANDUNG)
+        model.openAddFriend()
+        model.setName("Dewi")
+        model.setQuery("Stasiun")
+        model.chooseStart(station)
+        model.setMode(TravelMode.MOTORBIKE)
+        model.back()
+        assertTrue(model.draft.confirmDiscard)
+        model.keepDraft()
+        assertFalse(model.draft.confirmDiscard)
+        assertEquals("Dewi", model.draft.name)
+        assertEquals("Stasiun", model.draft.query)
+        assertEquals(station, model.draft.start)
+        assertEquals(TravelMode.MOTORBIKE, model.draft.mode)
+        model.back()
+        model.discardDraft()
+        assertTrue(assertIs<MeetupState.Friends>(model.state.value).friends.isEmpty())
+    }
+
+    @Test
+    fun backSkipsConfirmationForUnchangedDraftAndProtectsEditedFriend() = scenario { model, _ ->
+        model.selectArea(City.BANDUNG)
+        model.openAddFriend()
+        model.back()
+        assertIs<MeetupState.Friends>(model.state.value)
+        add(model, "Ana")
+        model.editFriend(0)
+        model.back()
+        assertIs<MeetupState.Friends>(model.state.value)
+        model.editFriend(0)
+        model.setName("Changed")
+        model.back()
+        assertTrue(model.draft.confirmDiscard)
+        model.keepDraft()
+        assertEquals("Changed", model.draft.name)
+        model.back()
+        model.discardDraft()
+        assertEquals("Ana", assertIs<MeetupState.Friends>(model.state.value).friends.single().name)
+    }
+
+    @Test
+    fun backInvalidatesPendingLookupWithoutLosingDraft() = scenario { model, source ->
+        model.selectArea(City.BANDUNG)
+        model.openAddFriend()
+        model.setQuery("Station")
+        source.deferLookup = true
+        model.searchPlaces()
+        runCurrent()
+        model.back()
+        assertTrue(model.draft.confirmDiscard)
+        model.keepDraft()
+        source.pendingLookup!!.resume(PlaceLookup(listOf(station)))
+        advanceUntilIdle()
+        assertEquals("Station", model.draft.query)
+        assertTrue(model.draft.options.isEmpty())
+        assertFalse(model.draft.busy)
+    }
+
+    @Test
+    fun pinLayoutSeparatesCoincidentAndNearbyPointsWithoutMovingDistantPoints() {
+        val originals = listOf(
+            MapPinPosition(0f, 0f), MapPinPosition(0f, 0f), MapPinPosition(1f, 1f),
+            MapPinPosition(0f, 0f), MapPinPosition(200f, 200f),
+        )
+        val laidOut = spreadMapPins(originals, 28f)
+        assertEquals(originals.first(), laidOut.first())
+        assertEquals(originals.last(), laidOut.last())
+        for (i in laidOut.indices) for (j in 0 until i) {
+            val dx = laidOut[i].x - laidOut[j].x
+            val dy = laidOut[i].y - laidOut[j].y
+            assertTrue(dx * dx + dy * dy >= 28f * 28f)
+        }
+        assertEquals(1, closestMapPin(laidOut, laidOut[1], 24f))
+        assertNull(closestMapPin(laidOut, MapPinPosition(500f, 500f), 24f))
+    }
+
+    @Test
+    fun pinLayoutKeepsCoincidentPinsInsideShortMapWhenRoomExists() {
+        val bounds = MapPinBounds(0f, 0f, 400f, 64f)
+        val pins = spreadMapPins(List(5) { MapPinPosition(200f, 32f) }, 28f, bounds)
+        assertTrue(pins.all { it.x in bounds.left..bounds.right && it.y in bounds.top..bounds.bottom })
+        assertEquals(5, pins.distinct().size)
+    }
+
+    @Test
+    fun pinLayoutKeepsAlternativeVisibleWhenOriginalIsNearMapEdge() {
+        val bounds = MapPinBounds(12f, 12f, 388f, 188f)
+        val pins = spreadMapPins(List(2) { MapPinPosition(8f, 100f) }, 32f, bounds)
+        assertEquals(MapPinPosition(8f, 100f), pins.first())
+        assertTrue(bounds.contains(pins.last()))
+    }
+
+    @Test
     fun deniedLocationKeepsManualStartUsable() = scenario { model, source ->
         model.selectArea(City.BANDUNG)
         model.openAddFriend()
@@ -317,6 +411,8 @@ class MeetupViewModelTest {
 
     private class FakeData : MeetupDataSource {
         var lookup = PlaceLookup(emptyList())
+        var deferLookup = false
+        var pendingLookup: Continuation<PlaceLookup>? = null
         var location: PointE6? = null
         var locationCalls = 0
         var snapAvailable = true
@@ -327,7 +423,8 @@ class MeetupViewModelTest {
         val categories = mutableListOf<Set<VenueCategory>>()
         val pendingRanks = mutableListOf<Continuation<SearchResult>>()
 
-        override suspend fun lookup(city: City, query: String) = lookup
+        override suspend fun lookup(city: City, query: String): PlaceLookup =
+            if (deferLookup) suspendCoroutine { pendingLookup = it } else lookup
         override suspend fun currentLocation(): PointE6? {
             locationCalls++
             return location

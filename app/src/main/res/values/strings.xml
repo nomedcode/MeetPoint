@@ -22,6 +22,10 @@
     <string name="save_friend">Save friend</string>
     <string name="change_area">Change area</string>
     <string name="back">Back</string>
+    <string name="discard_draft_title">Discard changes?</string>
+    <string name="discard_draft_message">Your changes to this friend will be lost.</string>
+    <string name="discard_draft">Discard</string>
+    <string name="keep_editing">Keep editing</string>
     <string name="compare_venues">Compare venues</string>
     <string name="venue_category">Venue category</string>
     <string name="all_categories">All categories</string>

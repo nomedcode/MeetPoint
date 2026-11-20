@@ -38,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -128,6 +129,19 @@ internal fun MeetupScreen(
         }
     }
     BackHandler(enabled = screen != MeetupState.Home) { model.back() }
+    if (screen is MeetupState.Draft && screen.confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = model::keepDraft,
+            title = { Text(stringResource(R.string.discard_draft_title)) },
+            text = { Text(stringResource(R.string.discard_draft_message)) },
+            confirmButton = {
+                TextButton(onClick = model::discardDraft) { Text(stringResource(R.string.discard_draft)) }
+            },
+            dismissButton = {
+                TextButton(onClick = model::keepDraft) { Text(stringResource(R.string.keep_editing)) }
+            },
+        )
+    }
     MapWithPanel(
         maxPanelFraction = when (screen) {
             MeetupState.Home, is MeetupState.Friends -> 0.6f

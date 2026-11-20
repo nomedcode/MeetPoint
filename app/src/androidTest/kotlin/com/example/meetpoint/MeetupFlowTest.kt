@@ -1,6 +1,7 @@
 package com.example.meetpoint
 
 import android.view.View
+import android.view.KeyEvent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -8,8 +9,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -22,6 +25,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -31,6 +35,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.platform.app.InstrumentationRegistry
@@ -188,6 +193,82 @@ class MeetupFlowTest {
         compose.onNodeWithTag("category-CAFE").performClick()
         compose.onNodeWithTag("venue-5").assertDoesNotExist()
         compose.onNodeWithTag("venue-2").assertIsSelected()
+    }
+
+    @Test
+    fun overlappingRealMapPinsCanEachSelectTheirVenue() {
+        val point = PointE6(-6_900_000, 107_600_000)
+        val venues = (1L..5L).map { Venue(it, "Venue $it", VenueCategory.CAFE, point, 0) }
+        val selected = mutableStateOf<Long?>(null)
+        compose.setContent {
+            MeetPointTheme {
+                MeetupMap(MapScene(City.BANDUNG, venues = venues), tapMap = {}, selectVenue = { selected.value = it })
+            }
+        }
+        compose.waitUntil(30_000) { compose.onAllNodesWithTextCount(context.getString(R.string.map_loading)) == 0 }
+        val gap = 32f * context.resources.displayMetrics.density
+        val positions = spreadMapPins(List(5) { MapPinPosition(0f, 0f) }, gap)
+        for ((index, position) in positions.withIndex()) {
+            compose.onNodeWithTag("meetup-map").performTouchInput {
+                click(Offset(center.x + position.x, center.y + position.y))
+            }
+            compose.waitUntil(5_000) { selected.value == venues[index].id }
+        }
+    }
+
+    @Test
+    fun realMapPinSelectsCardAndDirectionsUseOriginalVenue() {
+        val source = FakeData()
+        val model = MeetupViewModel(source)
+        var directions: PointE6? = null
+        compose.setContent {
+            MeetPointTheme {
+                MeetupScreen(model, requestLocation = {}, openDirections = { directions = it })
+            }
+        }
+        compose.runOnIdle {
+            model.selectArea(City.BANDUNG)
+            for (name in listOf("Dewi", "Rafi")) {
+                model.openAddFriend()
+                model.setName(name)
+                model.tapMap(source.start)
+                model.addFriend()
+            }
+            model.showResults()
+        }
+        compose.waitUntil(30_000) { compose.onAllNodesWithTextCount(context.getString(R.string.map_loading)) == 0 }
+        val gap = 32f * context.resources.displayMetrics.density
+        compose.onNodeWithTag("meetup-map").performTouchInput { click(Offset(center.x - gap, center.y)) }
+        compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.selectedId == source.cafe.venue.id }
+        compose.onNodeWithTag("venue-2").assertIsSelected()
+        compose.onNodeWithTag("directions").performClick()
+        compose.runOnIdle { assertEquals(source.cafe.venue.point, directions) }
+    }
+
+    @Test
+    fun backOffersToKeepOrDiscardFriendChanges() {
+        val source = FakeData()
+        val model = MeetupViewModel(source)
+        compose.setContent {
+            MeetPointTheme {
+                MeetupScreen(model, requestLocation = {}, openDirections = {}, mapContent = { _, _, _ -> })
+            }
+        }
+        compose.runOnIdle {
+            model.selectArea(City.BANDUNG)
+            model.openAddFriend()
+            model.setName("Dewi")
+            model.tapMap(source.start)
+        }
+        compose.onNodeWithContentDescription(context.getString(R.string.back)).performClick()
+        compose.onNodeWithText(context.getString(R.string.discard_draft_title)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.keep_editing)).performClick()
+        compose.runOnIdle { assertEquals("Dewi", (model.state.value as MeetupState.Draft).name) }
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.onNodeWithText(context.getString(R.string.discard_draft_title)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.discard_draft)).performClick()
+        compose.onNodeWithTag("open-add-friend").assertIsDisplayed()
+        compose.runOnIdle { assertTrue((model.state.value as MeetupState.Friends).friends.isEmpty()) }
     }
 
     @Test

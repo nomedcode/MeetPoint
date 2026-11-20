@@ -19,6 +19,10 @@
     <string name="save_friend">Simpan teman</string>
     <string name="change_area">Ganti area</string>
     <string name="back">Kembali</string>
+    <string name="discard_draft_title">Buang perubahan?</string>
+    <string name="discard_draft_message">Perubahan pada teman ini akan hilang.</string>
+    <string name="discard_draft">Buang</string>
+    <string name="keep_editing">Lanjut edit</string>
     <string name="compare_venues">Bandingkan tempat</string>
     <string name="venue_category">Kategori tempat</string>
     <string name="all_categories">Semua kategori</string>

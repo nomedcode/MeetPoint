@@ -2,6 +2,7 @@ package com.example.meetpoint
 
 import android.content.res.Configuration
 import android.graphics.RectF
+import android.graphics.PointF
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -54,14 +55,18 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.PropertyFactory.circleColor
 import org.maplibre.android.style.layers.PropertyFactory.circleOpacity
 import org.maplibre.android.style.layers.PropertyFactory.circleRadius
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
+import org.maplibre.android.style.layers.PropertyFactory.lineColor
+import org.maplibre.android.style.layers.PropertyFactory.lineWidth
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import java.util.Locale
 
@@ -69,11 +74,13 @@ private const val STYLE_URL = "https://tiles.openfreemap.org/styles/positron"
 private const val DARK_STYLE_URL = "https://tiles.openfreemap.org/styles/dark"
 private const val SOURCE_ID = "meetup-points"
 private const val HALO_LAYER = "meetup-halo"
+private const val CONNECTOR_LAYER = "meetup-connectors"
 private const val PIN_LAYER = "meetup-alternatives"
 private const val CENTER_LAYER = "meetup-center"
 private const val SELECTED_LAYER = "meetup-selected"
 private const val START_LAYER = "meetup-start"
 private const val PIN_TOUCH_DP = 24f
+private const val PIN_GAP_DP = 32f
 
 /** How much of the map's bottom edge a panel covers. Map notices and attribution stay above it. */
 internal val LocalMapBottomInset = staticCompositionLocalOf { 0.dp }
@@ -160,8 +167,15 @@ internal fun MeetupMap(
                 val screen = loaded.projection.toScreenLocation(latLng)
                 val reach = PIN_TOUCH_DP * view.resources.displayMetrics.density
                 val area = RectF(screen.x - reach, screen.y - reach, screen.x + reach, screen.y + reach)
-                val hit = loaded.queryRenderedFeatures(area, CENTER_LAYER, PIN_LAYER, SELECTED_LAYER)
-                    .firstNotNullOfOrNull { it.getStringProperty("id")?.toLongOrNull() }
+                val hits = loaded.queryRenderedFeatures(area, CENTER_LAYER, PIN_LAYER, SELECTED_LAYER)
+                    .mapNotNull { feature ->
+                        val point = feature.geometry() as? Point ?: return@mapNotNull null
+                        val id = feature.getStringProperty("id")?.toLongOrNull() ?: return@mapNotNull null
+                        val position = loaded.projection.toScreenLocation(LatLng(point.latitude(), point.longitude()))
+                        id to MapPinPosition(position.x, position.y)
+                    }
+                val hit = closestMapPin(hits.map { it.second }, MapPinPosition(screen.x, screen.y), reach)
+                    ?.let { hits[it].first }
                 if (hit != null) {
                     onSelect(hit)
                 } else {
@@ -187,6 +201,11 @@ internal fun MeetupMap(
         styleRequested = true
         loadedMap.setStyle(styleUrl) { ready ->
             ready.addSource(GeoJsonSource(SOURCE_ID, FeatureCollection.fromFeatures(emptyList())))
+            ready.addLayer(
+                LineLayer(CONNECTOR_LAYER, SOURCE_ID)
+                    .withFilter(kindIs("connector"))
+                    .withProperties(lineColor(muted), lineWidth(1.5f)),
+            )
             // The halo marks the two points that matter: where a friend starts and where everyone meets.
             ready.addLayer(
                 CircleLayer(HALO_LAYER, SOURCE_ID)
@@ -232,8 +251,24 @@ internal fun MeetupMap(
             },
         )
     }
-    LaunchedEffect(style, scene) {
-        style?.getSourceAs<GeoJsonSource>(SOURCE_ID)?.setGeoJson(scene.features())
+    DisposableEffect(loadedMap, style, scene, density, insetPx, statusBarPx) {
+        val source = style?.getSourceAs<GeoJsonSource>(SOURCE_ID)
+        val update = {
+            if (loadedMap != null && source != null) {
+                val edge = 12f * density.density
+                val bounds = MapPinBounds(edge, statusBarPx + edge, view.width - edge, view.height - insetPx - edge)
+                source.setGeoJson(scene.features(loadedMap, PIN_GAP_DP * density.density, bounds))
+            }
+        }
+        val listener = MapLibreMap.OnCameraMoveListener { update() }
+        val layoutListener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> update() }
+        loadedMap?.addOnCameraMoveListener(listener)
+        view.addOnLayoutChangeListener(layoutListener)
+        update()
+        onDispose {
+            loadedMap?.removeOnCameraMoveListener(listener)
+            view.removeOnLayoutChangeListener(layoutListener)
+        }
     }
 
     Box(Modifier.fillMaxSize().testTag("meetup-map").semantics { contentDescription = description }) {
@@ -282,12 +317,72 @@ private fun allAreas(): LatLngBounds = LatLngBounds.from(
     City.entries.minOf { it.west } / 1e6,
 )
 
-private fun MapScene.features(): FeatureCollection {
+internal data class MapPinPosition(val x: Float, val y: Float) {
+    fun distanceSquared(other: MapPinPosition): Float =
+        (x - other.x) * (x - other.x) + (y - other.y) * (y - other.y)
+}
+
+internal data class MapPinBounds(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    fun contains(point: MapPinPosition, padding: Float = 0f) =
+        point.x in (left - padding)..(right + padding) && point.y in (top - padding)..(bottom + padding)
+}
+
+internal fun spreadMapPins(
+    points: List<MapPinPosition>,
+    gap: Float,
+    bounds: MapPinBounds? = null,
+): List<MapPinPosition> {
+    val placed = mutableListOf<MapPinPosition>()
+    val offsets = (-4..4).flatMap { x -> (-4..4).map { y -> x to y } }
+        .sortedBy { (x, y) -> x * x + y * y }
+    for (point in points) {
+        fun available(candidate: MapPinPosition) = placed.all { it.distanceSquared(candidate) >= gap * gap }
+        val candidates = offsets.asSequence()
+            .map { (x, y) -> MapPinPosition(point.x + x * gap, point.y + y * gap) }
+            .filter(::available)
+        val position = if (available(point)) point else {
+            candidates.firstOrNull { bounds != null && bounds.contains(point, gap) && bounds.contains(it) }
+                ?: candidates.firstOrNull()
+            ?: generateSequence(5) { it + 1 }
+                .map { MapPinPosition(point.x + it * gap, point.y) }
+                .first(::available)
+        }
+        placed.add(position)
+    }
+    return placed
+}
+
+internal fun closestMapPin(points: List<MapPinPosition>, touch: MapPinPosition, reach: Float): Int? =
+    points.indices.minByOrNull { points[it].distanceSquared(touch) }
+        ?.takeIf { points[it].distanceSquared(touch) <= reach * reach }
+
+private fun MapScene.features(map: MapLibreMap, gap: Float, bounds: MapPinBounds): FeatureCollection {
+    val projection = map.projection
+    val positions = venues.map { venue ->
+        val point = projection.toScreenLocation(venue.point.latLng())
+        MapPinPosition(point.x, point.y)
+    }
+    val spread = spreadMapPins(positions, gap, bounds)
+    val displayPoints = venues.mapIndexed { index, venue ->
+        if (positions[index] == spread[index]) {
+            venue.point.geoPoint()
+        } else {
+            val position = spread[index]
+            val location = projection.fromScreenLocation(PointF(position.x, position.y))
+            Point.fromLngLat(location.longitude, location.latitude)
+        }
+    }
     val features = venues.mapIndexed { index, venue ->
-        Feature.fromGeometry(venue.point.geoPoint()).apply {
+        Feature.fromGeometry(displayPoints[index]).apply {
             addStringProperty("id", venue.id.toString())
             addStringProperty("kind", if (index == 0) "winner" else "alternative")
             addStringProperty("selected", (venue.id == selectedId).toString())
+        }
+    } + venues.mapIndexedNotNull { index, venue ->
+        if (positions[index] == spread[index]) null else {
+            Feature.fromGeometry(LineString.fromLngLats(listOf(venue.point.geoPoint(), displayPoints[index]))).apply {
+                addStringProperty("kind", "connector")
+            }
         }
     } + listOfNotNull(
         start?.let {

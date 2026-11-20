@@ -46,6 +46,7 @@ internal sealed interface MeetupState {
         val start: StartPoint? = null,
         val operation: DraftOperation? = null,
         val notice: MeetupNotice? = null,
+        val confirmDiscard: Boolean = false,
     ) : MeetupState {
         val busy: Boolean get() = operation != null
     }
@@ -120,9 +121,27 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
         invalidateRequest()
         current.value = when (val screen = current.value) {
             MeetupState.Home, is MeetupState.Friends -> MeetupState.Home
-            is MeetupState.Draft -> MeetupState.Friends(screen.city, friends)
+            is MeetupState.Draft -> if (draftChanged(screen)) {
+                screen.copy(operation = null, confirmDiscard = true)
+            } else {
+                MeetupState.Friends(screen.city, friends)
+            }
             is MeetupState.Results -> MeetupState.Friends(screen.city, friends)
         }
+    }
+
+    fun keepDraft() = updateDraft { it.copy(confirmDiscard = false) }
+
+    fun discardDraft() {
+        val draft = current.value as? MeetupState.Draft ?: return
+        if (draft.confirmDiscard) current.value = MeetupState.Friends(draft.city, friends)
+    }
+
+    private fun draftChanged(draft: MeetupState.Draft): Boolean {
+        val original = draft.editIndex?.let(friends::getOrNull)
+        return draft.name != (original?.name ?: "") ||
+            draft.mode != (original?.origin?.mode ?: TravelMode.CAR) ||
+            draft.start != original?.start || draft.query.isNotEmpty()
     }
 
     fun setName(name: String) = editDraft { it.copy(name = name, notice = null) }
