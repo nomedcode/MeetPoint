@@ -3,7 +3,6 @@
     <string name="choose_area">Pilih area pertemuan</string>
     <string name="friends_title">Teman</string>
     <string name="friends_empty">Tambahkan minimal dua teman untuk membandingkan tempat.</string>
-    <string name="friend_details">%1$s · %2$s</string>
     <string name="add_friend">Tambah teman</string>
     <string name="remove_friend">Hapus %1$s</string>
     <string name="friend_name">Nama teman</string>
@@ -38,7 +37,6 @@
     <string name="category_food_court">Pujasera</string>
     <string name="category_bar">Bar</string>
     <string name="category_pub">Pub</string>
-    <string name="longest_estimated_trip">Perkiraan perjalanan terlama: %1$d menit</string>
     <string name="friend_estimated_trip">%1$s: sekitar %2$d menit</string>
     <string name="long_trip_warning">Setidaknya satu perjalanan diperkirakan lebih dari dua jam.</string>
     <string name="directions">Petunjuk arah</string>

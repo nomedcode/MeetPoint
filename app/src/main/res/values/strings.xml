@@ -6,7 +6,6 @@
     <string name="choose_area">Choose a meetup area</string>
     <string name="friends_title">Friends</string>
     <string name="friends_empty">Add at least two friends to compare venues.</string>
-    <string name="friend_details">%1$s · %2$s</string>
     <string name="add_friend">Add a friend</string>
     <string name="remove_friend">Remove %1$s</string>
     <string name="friend_name">Friend’s name</string>
@@ -41,7 +40,6 @@
     <string name="category_food_court">Food court</string>
     <string name="category_bar">Bar</string>
     <string name="category_pub">Pub</string>
-    <string name="longest_estimated_trip">Longest estimated trip: %1$d min</string>
     <string name="friend_estimated_trip">%1$s: %2$d min estimated</string>
     <string name="long_trip_warning">At least one trip is estimated to take over two hours.</string>
     <string name="directions">Directions</string>

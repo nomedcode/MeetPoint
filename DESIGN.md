@@ -23,6 +23,8 @@ kit's map-and-panel language. Dial: ENERGY 1 / RHYTHM 1 / MOTION 1.
   winner and the Show venues action.
 - Controls that sit on the map (the back button, the Friends area card) are white surfaces with
   a small shadow, so they stay readable over any map tile.
+- The Results map puts Visualize search at the upper right, beside Back. Playback status and the
+  friend-color legend sit below the switch, above attribution and the venue panel.
 - On screens with a primary action, its full-width button is pinned to the bottom of the panel,
   so it stays reachable while the panel content scrolls.
 - On Results, tap the bar or drag it upward to expand it. Tap Hide venues or drag the header down
@@ -51,8 +53,8 @@ blue winner and the color-matched friend dots and routes visible.
 ## Type
 
 The system sans (Roboto). The kit uses a plain system sans, it renders English and Indonesian
-well at small sizes, and it costs no font download. Panel titles are bold, the longest trip on
-each venue card is the largest text on the card, and body text stays regular.
+well at small sizes, and it costs no font download. The venue name leads the winner bar and each
+venue card. The street, when available, sits directly below it in secondary text.
 
 ## Shape and spacing
 

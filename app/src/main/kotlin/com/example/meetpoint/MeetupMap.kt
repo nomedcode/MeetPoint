@@ -41,14 +41,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.meetpoint.engine.data.City
 import com.example.meetpoint.engine.data.PointE6
+import com.example.meetpoint.engine.data.Venue
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -78,6 +80,7 @@ import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
 import org.maplibre.android.style.layers.PropertyFactory.lineColor
 import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
+import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
@@ -104,8 +107,11 @@ private const val REPLAY_IDLE_TIMEOUT_MS = 15_000L
 private const val PIN_TOUCH_DP = 24f
 private const val PIN_GAP_DP = 32f
 
-/** How much of the map's bottom edge a panel covers. Map notices and attribution stay above it. */
-internal val LocalMapBottomInset = staticCompositionLocalOf { 0.dp }
+internal data class ResultsPanelContent(val expanded: Boolean, val venues: List<Venue>)
+
+/** How much of the map's bottom edge a panel covers and which Results content was measured. */
+internal data class MapPanelInset(val height: Dp, val results: ResultsPanelContent? = null)
+internal val LocalMapPanelInset = staticCompositionLocalOf { MapPanelInset(0.dp) }
 
 /** Hosts MapLibre for a meetup. Style, tile or network failures show a notice; the caller's cards stay usable. */
 @Composable
@@ -126,7 +132,8 @@ internal fun MeetupMap(
     } else {
         Alignment.BottomStart
     }
-    val inset = LocalMapBottomInset.current
+    val panelInset = LocalMapPanelInset.current
+    val inset = panelInset.height
     val accent = MaterialTheme.colorScheme.primary.hex()
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.hex()
     val ring = MaterialTheme.colorScheme.onSurface.hex()
@@ -291,17 +298,25 @@ internal fun MeetupMap(
     val clearBackAbove = viewSize.height - insetPx > statusBarPx + backClearance + side * 2
     val resultsLeft = if (clearBackAbove) side else backClearance
     val resultsTop = statusBarPx + if (clearBackAbove) backClearance else side
-    LaunchedEffect(loadedMap, friendStarts, winner, resultsExpanded, scene.ranking, viewSize, statusBarPx, insetPx) {
-        if (loadedMap == null || resultsExpanded == null || scene.ranking || insetPx == 0) return@LaunchedEffect
-        val points = if (resultsExpanded) listOfNotNull(winner) else friendStarts + listOfNotNull(winner)
+    val measuredPanel by rememberUpdatedState(panelInset)
+    val resultsPanel = scene.resultsPanelContent
+    LaunchedEffect(loadedMap, friendStarts, resultsPanel, scene.ranking, viewSize, statusBarPx) {
+        if (loadedMap == null || resultsPanel == null || scene.ranking) return@LaunchedEffect
+        val points = if (resultsPanel.expanded) listOfNotNull(winner) else friendStarts + listOfNotNull(winner)
         if (points.isEmpty()) return@LaunchedEffect
-        val bottom = insetPx + side
-        if (viewSize.height <= resultsTop + bottom || viewSize.width <= resultsLeft + side) return@LaunchedEffect
+        // Wait for the intended panel layout. Later street labels do not refit the camera.
+        val measured = snapshotFlow { measuredPanel }.first { it.results == resultsPanel }
+        val panelHeight = with(density) { measured.height.roundToPx() }
+        val bottom = panelHeight + side
+        val backFitsAbove = viewSize.height - panelHeight > statusBarPx + backClearance + side * 2
+        val left = if (backFitsAbove) side else backClearance
+        val top = statusBarPx + if (backFitsAbove) backClearance else side
+        if (viewSize.height <= top + bottom || viewSize.width <= left + side) return@LaunchedEffect
         val bounds = LatLngBounds.from(
             (points.maxOf { it.latitude } + 1) / 1e6, (points.maxOf { it.longitude } + 1) / 1e6,
             (points.minOf { it.latitude } - 1) / 1e6, (points.minOf { it.longitude } - 1) / 1e6,
         )
-        val camera = loadedMap.getCameraForLatLngBounds(bounds, intArrayOf(resultsLeft, resultsTop, side, bottom))
+        val camera = loadedMap.getCameraForLatLngBounds(bounds, intArrayOf(left, top, side, bottom))
         if (camera != null) {
             loadedMap.cameraPosition = CameraPosition.Builder(camera).zoom(camera.zoom.coerceAtMost(14.0)).build()
         }
@@ -434,7 +449,8 @@ private suspend fun installReplay(
     val layerIds = (0 until REPLAY_BUCKETS).map { "$REPLAY_LAYER-$it" }
     var sourceAdded = false
     try {
-        ready.addSource(GeoJsonSource(REPLAY_SOURCE, geoJson))
+        // Keep short roads at city-wide zoom while still simplifying dense geometry.
+        ready.addSource(GeoJsonSource(REPLAY_SOURCE, geoJson, GeoJsonOptions().withTolerance(0.05f)))
         sourceAdded = true
         val color = friendColor()
         layerIds.forEachIndexed { bucket, layerId ->

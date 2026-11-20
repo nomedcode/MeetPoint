@@ -64,6 +64,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -415,6 +416,8 @@ class MeetupFlowTest {
     @Test
     fun visualizeStartsOffShowsColorLegendAndCanBeTurnedOff() {
         val source = FakeData()
+        val replayGate = CompletableDeferred<Unit>()
+        source.replayGate = replayGate
         val model = MeetupViewModel(source)
         compose.setContent {
             MeetPointTheme {
@@ -431,11 +434,19 @@ class MeetupFlowTest {
             }
             model.showResults()
         }
-        compose.onNodeWithTag("visualize-toggle").assertIsDisplayed()
+        val toggle = compose.onNodeWithTag("visualize-toggle").assertIsDisplayed()
+        val toggleBounds = toggle.fetchSemanticsNode().boundsInRoot
+        val backBounds = compose.onNodeWithContentDescription(context.getString(R.string.back))
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue(backBounds.right <= toggleBounds.left)
+        assertTrue(toggleBounds.bottom <= top("results-panel-toggle"))
         compose.runOnIdle { assertTrue((model.state.value as MeetupState.Results).replay is ReplayState.Off) }
-        compose.onNodeWithTag("visualize-toggle").performClick()
+        toggle.performClick()
+        compose.onNodeWithText(context.getString(R.string.preparing_replay)).assertIsDisplayed()
+        replayGate.complete(Unit)
         compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.replay is ReplayState.Ready }
-        compose.onNodeWithText("Dewi").assertExists()
+        compose.onNodeWithText("Dewi").assertIsDisplayed()
+        compose.onNodeWithText("Rafi").assertIsDisplayed()
         compose.runOnIdle {
             val ready = (model.state.value as MeetupState.Results).replay as ReplayState.Ready
             model.replayFinished(ready.display, "{}")
@@ -443,7 +454,7 @@ class MeetupFlowTest {
         compose.onNodeWithText("Dewi").assertIsDisplayed()
         compose.onNode(hasText("All at once:", substring = true)).assertDoesNotExist()
         compose.onNode(hasText("One by one:", substring = true)).assertDoesNotExist()
-        compose.onNodeWithTag("visualize-toggle").performClick()
+        toggle.performClick()
         compose.runOnIdle { assertTrue((model.state.value as MeetupState.Results).replay is ReplayState.Off) }
         compose.onNodeWithText("Dewi").assertDoesNotExist()
         compose.onNodeWithTag("results-panel-toggle").performClick()
@@ -605,6 +616,7 @@ class MeetupFlowTest {
         compose.onNodeWithTag("venue-2").assertIsSelected()
         compose.onNodeWithTag("visualize-toggle").performClick()
         compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.replay == ReplayState.Failed }
+        compose.onNodeWithText(context.getString(R.string.replay_failed)).assertIsDisplayed()
         compose.onNodeWithTag("venue-2").assertIsSelected()
     }
 
@@ -632,6 +644,8 @@ class MeetupFlowTest {
     @Test
     fun realMapPinSelectsCardAndDirectionsUseOriginalVenue() {
         val source = FakeData()
+        val streetGate = CompletableDeferred<Unit>()
+        source.streetGate = streetGate
         val model = MeetupViewModel(source)
         var directions: PointE6? = null
         val root = AtomicReference<View>()
@@ -674,6 +688,18 @@ class MeetupFlowTest {
         val mapBounds = mapNode.fetchSemanticsNode().boundsInRoot
         val backBottom = compose.onNodeWithContentDescription(context.getString(R.string.back))
             .fetchSemanticsNode().boundsInRoot.bottom
+        fun waitForWinner(id: Long) {
+            val exposed = RectF(0f, backBottom - mapBounds.top, mapBounds.width, top("results-panel-toggle") - mapBounds.top)
+            compose.waitUntil(10_000) {
+                var visible = false
+                compose.runOnUiThread {
+                    visible = map.get().queryRenderedFeatures(exposed, "meetup-center").any {
+                        it.getStringProperty("id") == id.toString()
+                    }
+                }
+                visible
+            }
+        }
         val visibleMap = RectF(0f, backBottom - mapBounds.top, mapBounds.width, top("results-panel-toggle") - mapBounds.top)
         var pin: Offset? = null
         compose.waitUntil(20_000) {
@@ -698,7 +724,15 @@ class MeetupFlowTest {
         }
         mapNode.performTouchInput { click(checkNotNull(pin)) }
         compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.selectedId == source.cafe.venue.id }
+        compose.runOnIdle {
+            map.get().moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(-6.9, 107.6), 10.0))
+            streetGate.complete(Unit)
+        }
+        compose.onNodeWithText("Jalan Braga").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(10.0, map.get().cameraPosition.zoom, 0.01) }
+
         compose.onNodeWithTag("results-panel-toggle").performClick()
+        waitForWinner(source.restaurant.venue.id)
         compose.onNodeWithTag("venue-2").assertIsSelected()
         compose.onNodeWithTag("directions").performClick()
         compose.runOnIdle { assertEquals(source.cafe.venue.point, directions) }
@@ -706,13 +740,56 @@ class MeetupFlowTest {
         compose.runOnIdle { map.get().moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(-6.95, 107.75), 14.0)) }
         compose.onNodeWithTag("category-picker").performClick()
         compose.onNodeWithTag("category-CAFE").performClick()
-        val expandedMap = RectF(0f, backBottom - mapBounds.top, mapBounds.width, top("results-panel-toggle") - mapBounds.top)
+        waitForWinner(source.cafe.venue.id)
+    }
+
+    @Test
+    fun categoryChangeFitsWinnerAboveTheResizedPanel() {
+        val source = FakeData()
+        val model = MeetupViewModel(source)
+        val root = AtomicReference<View>()
+        val map = AtomicReference<MapLibreMap>()
+        compose.setContent {
+            val view = LocalView.current
+            SideEffect { root.set(view.rootView) }
+            MeetPointTheme {
+                MeetupScreen(model, requestLocation = {}, openDirections = {}, mapContent = { scene, tap, select ->
+                    MeetupMap(scene, tap, select, styleUrl = "")
+                })
+            }
+        }
+        compose.runOnIdle {
+            model.selectArea(City.BANDUNG)
+            for (name in listOf("Dewi", "Rafi")) {
+                model.openAddFriend()
+                model.setName(name)
+                model.tapMap(source.start)
+                model.addFriend()
+            }
+            model.showResults()
+        }
+        compose.onNodeWithTag("results-panel-toggle").performClick()
+        compose.onNodeWithTag("category-picker").performClick()
+        compose.onNodeWithTag("category-MALL").performClick()
+        compose.onNodeWithTag("venue-5").assertDoesNotExist()
+        compose.waitUntil(15_000) {
+            compose.runOnUiThread { findMap(root.get())?.getMapAsync { map.set(it) } }
+            map.get() != null
+        }
+        compose.runOnIdle { map.get().moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(-6.95, 107.75), 14.0)) }
+        val emptyPanelTop = top("results-panel-toggle")
+        compose.onNodeWithTag("category-picker").performClick()
+        compose.onNodeWithTag("category-all").performClick()
+        val panelTop = top("results-panel-toggle")
+        assertTrue(panelTop < emptyPanelTop)
+        val mapTop = top("meetup-map")
+        val backBottom = compose.onNodeWithContentDescription(context.getString(R.string.back))
+            .fetchSemanticsNode().boundsInRoot.bottom
         compose.waitUntil(10_000) {
             var visible = false
             compose.runOnUiThread {
-                visible = map.get().queryRenderedFeatures(expandedMap, "meetup-center").any {
-                    it.getStringProperty("id") == source.cafe.venue.id.toString()
-                }
+                val winner = map.get().projection.toScreenLocation(LatLng(-6.9, 107.6))
+                visible = winner.y in (backBottom - mapTop)..(panelTop - mapTop)
             }
             visible
         }
@@ -828,13 +905,20 @@ class MeetupFlowTest {
             Venue(2, "Kedai", VenueCategory.CAFE, start.copy(latitude = start.latitude + 10), 0),
             listOf(301, 120),
         )
+        var replayGate: CompletableDeferred<Unit>? = null
+        var streetGate: CompletableDeferred<Unit>? = null
 
         override suspend fun lookup(city: City, query: String) = PlaceLookup(emptyList())
         override suspend fun currentLocation(): PointE6? = null
         override suspend fun snap(city: City, point: PointE6, mode: TravelMode) = Origin(0, mode)
         override suspend fun rank(city: City, friends: List<Origin>, categories: Set<VenueCategory>) =
             SearchResult(listOf(restaurant, cafe).filter { it.venue.category in categories }, 5, true)
+        override suspend fun venueStreet(venue: Venue): String? {
+            streetGate?.await()
+            return "Jalan Braga".takeIf { venue.id == restaurant.venue.id }
+        }
         override suspend fun replay(city: City, friends: List<Origin>, categories: Set<VenueCategory>): ReplayDisplay {
+            replayGate?.await()
             val roads = RoadGraph(
                 intArrayOf(start.latitude), intArrayOf(start.longitude), intArrayOf(0, 0),
                 intArrayOf(), intArrayOf(), intArrayOf(), intArrayOf(), intArrayOf(),

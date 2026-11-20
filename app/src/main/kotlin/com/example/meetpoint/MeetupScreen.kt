@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,10 +30,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.foundation.text.KeyboardActions
@@ -62,7 +66,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,14 +76,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -111,7 +112,9 @@ internal data class MapScene(
     val winningRoutes: String? = null,
     val friends: List<MeetupFriend> = emptyList(),
     val resultsExpanded: Boolean? = null,
-)
+) {
+    val resultsPanelContent get() = resultsExpanded?.let { ResultsPanelContent(it, venues) }
+}
 
 internal typealias MapContent = @Composable (MapScene, (PointE6) -> Unit, (Long) -> Unit) -> Unit
 
@@ -165,7 +168,7 @@ internal fun MeetupScreen(
         )
     }
     MapWithPanel(
-        fullMap = showingResults,
+        resultsPanel = scene.resultsPanelContent,
         maxPanelFraction = when (screen) {
             MeetupState.Home, is MeetupState.Friends -> 0.6f
             is MeetupState.Draft -> 0.72f
@@ -176,7 +179,13 @@ internal fun MeetupScreen(
             when (screen) {
                 MeetupState.Home -> Unit
                 is MeetupState.Friends -> AreaCard(cityName(screen.city), model::back, Modifier.align(Alignment.TopCenter))
-                is MeetupState.Draft, is MeetupState.Results -> MapBackButton(model::back, Modifier.align(Alignment.TopStart))
+                is MeetupState.Draft -> MapBackButton(model::back, Modifier.align(Alignment.TopStart))
+                is MeetupState.Results -> {
+                    MapBackButton(model::back, Modifier.align(Alignment.TopStart))
+                    if (screen.venues.isNotEmpty()) {
+                        ReplayMapControls(screen, model::setVisualize, Modifier.align(Alignment.TopEnd))
+                    }
+                }
             }
         },
         panel = { compactKeyboard ->
@@ -361,37 +370,12 @@ private fun ResultsPanel(
         content = {
             CategoryPicker(results.category, enabled = !results.busy, onSelect = model::setCategory)
             if (results.venues.isNotEmpty()) {
-                val visualizeLabel = stringResource(R.string.visualize_search)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(visualizeLabel, style = MaterialTheme.typography.bodyLarge)
-                    Switch(
-                        checked = results.replay != ReplayState.Off,
-                        onCheckedChange = model::setVisualize,
-                        modifier = Modifier.testTag("visualize-toggle").semantics {
-                            contentDescription = visualizeLabel
-                        },
-                    )
-                }
-                when (results.replay) {
-                    ReplayState.Off -> Unit
-                    ReplayState.Loading -> Busy(R.string.preparing_replay)
-                    ReplayState.Failed -> Text(stringResource(R.string.replay_failed))
-                    is ReplayState.Ready, is ReplayState.Finished -> {
-                        results.friends.forEachIndexed { index, friend ->
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(Modifier.size(12.dp).background(replayColors[index % replayColors.size], CircleShape))
-                                Text(friend.name, modifier = Modifier.padding(start = 8.dp))
-                            }
-                        }
-                    }
-                }
-            }
-            if (results.venues.isNotEmpty()) {
                 Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     results.venues.forEach { ranked ->
                         VenueCard(
                             ranked,
                             results.friends,
+                            results.venueStreets[ranked.venue.id],
                             selected = ranked.venue.id == results.selectedId,
                             onSelect = { model.selectVenue(ranked.venue.id) },
                         )
@@ -429,7 +413,7 @@ private fun ResultsPanelHeader(
     setExpanded: (Boolean) -> Unit,
 ) {
     val action = stringResource(if (expanded) R.string.hide_venues else R.string.show_venues)
-    val title = if (expanded) null else results.venues.firstOrNull()?.venue?.name
+    val winner = if (expanded) null else results.venues.firstOrNull()?.venue
     Row(
         Modifier.fillMaxWidth()
             .testTag("results-panel-toggle")
@@ -450,13 +434,23 @@ private fun ResultsPanelHeader(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            title ?: stringResource(if (results.busy && !expanded) R.string.ranking_venues else R.string.compare_venues),
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.weight(1f),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            Text(
+                winner?.name ?: stringResource(if (results.busy && !expanded) R.string.ranking_venues else R.string.compare_venues),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            winner?.let { results.venueStreets[it.id] }?.let { street ->
+                Text(
+                    street,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
         Text(action, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
     }
 }
@@ -473,13 +467,14 @@ private fun MapWithPanel(
     map: @Composable BoxScope.() -> Unit,
     panel: @Composable (compactKeyboard: Boolean) -> Unit,
     modifier: Modifier,
-    fullMap: Boolean,
+    resultsPanel: ResultsPanelContent?,
 ) = BoxWithConstraints(modifier) {
+    val fullMap = resultsPanel != null
     val ime = WindowInsets.ime
     val statusBars = WindowInsets.statusBars
     val density = LocalDensity.current
     val windowHeight = constraints.maxHeight
-    var panelHeight by remember(fullMap) { mutableIntStateOf(0) }
+    var panelInset by remember(fullMap) { mutableStateOf(MapPanelInset(if (fullMap) 0.dp else PanelOverlap)) }
     val compactKeyboard by remember(ime, density, windowHeight) {
         derivedStateOf {
             with(density) {
@@ -491,14 +486,13 @@ private fun MapWithPanel(
     Layout(
         contents = listOf(
             {
-                val bottomInset = if (fullMap) with(density) { panelHeight.toDp() } else PanelOverlap
-                CompositionLocalProvider(LocalMapBottomInset provides bottomInset) {
+                CompositionLocalProvider(LocalMapPanelInset provides panelInset) {
                     Box(Modifier.fillMaxSize(), content = map)
                 }
             },
             {
                 if (fullMap) {
-                    Box(Modifier.onSizeChanged { panelHeight = it.height }, propagateMinConstraints = true) {
+                    Box(propagateMinConstraints = true) {
                         panel(compactKeyboard)
                     }
                 } else {
@@ -512,10 +506,12 @@ private fun MapWithPanel(
         val imeBottom = ime.getBottom(this).coerceAtMost(height)
         val visibleHeight = height - imeBottom
         val fractionLimit = (visibleHeight * maxPanelFraction).roundToInt()
+        val mapControlsSpace = statusBars.getTop(this) + 132.dp.roundToPx()
+        val resultsLimit = (visibleHeight - mapControlsSpace).coerceAtLeast(visibleHeight / 2)
         val visibleLimit = if (compactKeyboard) {
             maxOf(fractionLimit, visibleHeight - statusBars.getTop(this))
         } else {
-            fractionLimit
+            if (fullMap) minOf(fractionLimit, resultsLimit) else fractionLimit
         }
         val panelLimit = visibleLimit + imeBottom
         val panelPlaceable = panelParts.first().measure(Constraints(minWidth = width, maxWidth = width, maxHeight = panelLimit))
@@ -523,6 +519,7 @@ private fun MapWithPanel(
             (height - panelPlaceable.height + PanelOverlap.roundToPx()).coerceAtMost(height)
         val mapPlaceable = mapParts.first().measure(Constraints.fixed(width, mapHeight))
         layout(width, height) {
+            if (fullMap) panelInset = MapPanelInset(panelPlaceable.height.toDp(), resultsPanel)
             mapPlaceable.place(0, 0)
             panelPlaceable.place(0, height - panelPlaceable.height)
         }
@@ -603,6 +600,68 @@ private fun MapBackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     ) {
         IconButton(onClick = onClick) {
             Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReplayMapControls(results: MeetupState.Results, onToggle: (Boolean) -> Unit, modifier: Modifier) {
+    val enabled = results.replay != ReplayState.Off
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.statusBarsPadding()
+            .padding(start = 80.dp, top = 16.dp, end = 16.dp, bottom = LocalMapPanelInset.current.height + 40.dp)
+            .widthIn(max = 264.dp),
+    ) {
+        Column {
+            Row(
+                Modifier.testTag("visualize-toggle")
+                    .toggleable(value = enabled, role = Role.Switch, onValueChange = onToggle)
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stringResource(R.string.visualize_search),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Switch(checked = enabled, onCheckedChange = null)
+            }
+            if (enabled) {
+                Column(
+                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                ) {
+                    when (results.replay) {
+                        ReplayState.Off -> Unit
+                        ReplayState.Loading -> Busy(R.string.preparing_replay)
+                        ReplayState.Failed -> Text(
+                            stringResource(R.string.replay_failed),
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                        is ReplayState.Ready, is ReplayState.Finished -> FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            results.friends.forEachIndexed { index, friend ->
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Box(Modifier.size(10.dp).background(replayColors[index % replayColors.size], CircleShape))
+                                    Text(friend.name, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -739,7 +798,7 @@ private fun CategoryPicker(category: VenueCategory?, enabled: Boolean, onSelect:
 }
 
 @Composable
-private fun VenueCard(ranked: RankedVenue, friends: List<MeetupFriend>, selected: Boolean, onSelect: () -> Unit) {
+private fun VenueCard(ranked: RankedVenue, friends: List<MeetupFriend>, street: String?, selected: Boolean, onSelect: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     // The selected card is white, outlined and lifted; the others sit flat on the card fill.
     Surface(
@@ -753,13 +812,10 @@ private fun VenueCard(ranked: RankedVenue, friends: List<MeetupFriend>, selected
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                stringResource(R.string.longest_estimated_trip, minutes(ranked.longestTrip)),
+                ranked.venue.name,
                 style = MaterialTheme.typography.titleLarge,
             )
-            Text(
-                stringResource(R.string.friend_details, ranked.venue.name, categoryName(ranked.venue.category)),
-                style = MaterialTheme.typography.bodyLarge,
-            )
+            street?.let { SecondaryText(it) }
             friends.zip(ranked.perFriendCosts).forEach { (friend, seconds) ->
                 SecondaryText(stringResource(R.string.friend_estimated_trip, friend.name, minutes(seconds)))
             }

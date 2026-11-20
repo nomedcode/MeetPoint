@@ -18,6 +18,7 @@ import com.example.meetpoint.engine.data.CityData
 import com.example.meetpoint.engine.data.CityFiles
 import com.example.meetpoint.engine.data.PointE6
 import com.example.meetpoint.engine.data.RoadGraph
+import com.example.meetpoint.engine.data.Venue
 import com.example.meetpoint.engine.data.VenueCategory
 import com.example.meetpoint.engine.search.FairSearch
 import com.example.meetpoint.engine.search.Origin
@@ -63,6 +64,27 @@ internal class AppContainer(private val context: Context) : MeetupDataSource {
 
     override suspend fun rank(city: City, friends: List<Origin>, categories: Set<VenueCategory>) =
         withCity(city) { FairSearch.rank(it.data, friends, categories = categories) }
+
+    override suspend fun venueStreet(venue: Venue): String? {
+        if (!Geocoder.isPresent()) return null
+        val geocoder = Geocoder(context)
+        val latitude = venue.point.latitude / 1e6
+        val longitude = venue.point.longitude / 1e6
+        return withTimeoutOrNull(8_000) {
+            val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                awaitAddresses { geocoder.getFromLocation(latitude, longitude, 1, it) }
+            } else {
+                @Suppress("DEPRECATION")
+                val lookup = background.async { geocoder.getFromLocation(latitude, longitude, 1) }
+                try {
+                    lookup.await()
+                } finally {
+                    lookup.cancel()
+                }
+            }
+            addresses?.firstOrNull()?.thoroughfare
+        }
+    }
 
     override suspend fun replay(city: City, friends: List<Origin>, categories: Set<VenueCategory>): ReplayDisplay =
         replayAtCheckpoint(city, friends, categories) {}
@@ -124,9 +146,16 @@ internal class AppContainer(private val context: Context) : MeetupDataSource {
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private suspend fun geocodeAsync(geocoder: Geocoder, city: City, query: String): List<Address>? =
-        suspendCancellableCoroutine { result ->
+        awaitAddresses { listener ->
             geocoder.getFromLocationName(
-                query, 5, city.south / 1e6, city.west / 1e6, city.north / 1e6, city.east / 1e6,
+                query, 5, city.south / 1e6, city.west / 1e6, city.north / 1e6, city.east / 1e6, listener,
+            )
+        }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private suspend fun awaitAddresses(start: (Geocoder.GeocodeListener) -> Unit): List<Address>? =
+        suspendCancellableCoroutine { result ->
+            start(
                 object : Geocoder.GeocodeListener {
                     override fun onGeocode(addresses: MutableList<Address>) = result.resume(addresses)
                     override fun onError(errorMessage: String?) = result.resume(null)

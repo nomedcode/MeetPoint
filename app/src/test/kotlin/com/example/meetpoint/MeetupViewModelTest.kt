@@ -12,6 +12,7 @@ import com.example.meetpoint.engine.search.SearchResult
 import com.example.meetpoint.engine.search.SearchReplay
 import com.example.meetpoint.engine.search.TravelMode
 import com.google.gson.JsonParser
+import java.io.IOException
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -563,7 +564,10 @@ class MeetupViewModelTest {
     @Test
     fun streetLookupDoesNotBlockReplayAndSkipsMissingOrFailedAddresses() = scenario { model, source ->
         addTwo(model)
-        val venues = (1L..4L).map { ranked(it) }
+        val venues = (1L..4L).map { id ->
+            val ranked = ranked(id)
+            ranked.copy(venue = ranked.venue.copy(point = bandung.copy(latitude = bandung.latitude + id.toInt())))
+        }
         source.rankResult = SearchResult(venues, 3, true)
         source.replayResult = replayDisplay()
         source.deferStreets = true
@@ -579,7 +583,7 @@ class MeetupViewModelTest {
         model.replayFinished(ready.display, "routes")
         source.pendingStreets.getValue(1L).single().resume(null)
         runCurrent()
-        source.pendingStreets.getValue(2L).single().resumeWith(Result.failure(java.io.IOException()))
+        source.pendingStreets.getValue(2L).single().resumeWithException(IOException())
         runCurrent()
         source.pendingStreets.getValue(3L).single().resume("  ")
         runCurrent()

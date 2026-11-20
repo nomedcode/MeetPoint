@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.meetpoint.engine.data.City
 import com.example.meetpoint.engine.data.PointE6
+import com.example.meetpoint.engine.data.Venue
 import com.example.meetpoint.engine.data.VenueCategory
 import com.example.meetpoint.engine.search.Origin
 import com.example.meetpoint.engine.search.RankedVenue
@@ -11,6 +12,7 @@ import com.example.meetpoint.engine.search.SearchResult
 import com.example.meetpoint.engine.search.TravelMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -24,6 +26,7 @@ internal interface MeetupDataSource {
     suspend fun currentLocation(): PointE6?
     suspend fun snap(city: City, point: PointE6, mode: TravelMode): Origin?
     suspend fun rank(city: City, friends: List<Origin>, categories: Set<VenueCategory>): SearchResult
+    suspend fun venueStreet(venue: Venue): String?
     suspend fun replay(city: City, friends: List<Origin>, categories: Set<VenueCategory>): ReplayDisplay
 }
 
@@ -65,6 +68,7 @@ internal sealed interface MeetupState {
         val busy: Boolean = true,
         val notice: MeetupNotice? = null,
         val replay: ReplayState = ReplayState.Off,
+        val venueStreets: Map<Long, String> = emptyMap(),
     ) : MeetupState
 }
 
@@ -85,9 +89,11 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
     private var friends = emptyList<MeetupFriend>()
     private var request: Job? = null
     private var requestId = 0L
+    private var streetLookup: Job? = null
 
     fun selectArea(city: City) {
         invalidateRequest()
+        streetLookup?.cancel()
         if (city != area) {
             area = city
             friends = emptyList()
@@ -121,6 +127,7 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
 
     fun back() {
         invalidateRequest()
+        streetLookup?.cancel()
         current.value = when (val screen = current.value) {
             MeetupState.Home, is MeetupState.Friends -> MeetupState.Home
             is MeetupState.Draft -> if (draftChanged(screen)) {
@@ -299,7 +306,11 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
     }
 
     private fun rank(results: MeetupState.Results) {
-        val loading = results.copy(venues = emptyList(), selectedId = null, busy = true, notice = null, replay = ReplayState.Off)
+        streetLookup?.cancel()
+        val loading = results.copy(
+            venues = emptyList(), selectedId = null, busy = true, notice = null,
+            replay = ReplayState.Off, venueStreets = emptyMap(),
+        )
         current.value = loading
         val categories = results.category?.let(::setOf) ?: allCategories
         launchRequest(
@@ -316,9 +327,32 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
                     busy = false,
                     notice = notice,
                 )
+                if (result.venues.isNotEmpty()) lookupStreets(result.venues)
             },
             failed = { current.value = loading.copy(busy = false, notice = MeetupNotice.LOAD_FAILED) },
         )
+    }
+
+    private fun lookupStreets(venues: List<RankedVenue>) {
+        streetLookup = viewModelScope.launch {
+            for (ranked in venues) {
+                val venue = ranked.venue
+                launch {
+                    val street = try {
+                        source.venueStreet(venue)?.trim()?.takeIf(String::isNotEmpty)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    ensureActive()
+                    val latest = current.value as? MeetupState.Results
+                    if (street != null && latest != null) {
+                        current.value = latest.copy(venueStreets = latest.venueStreets + (venue.id to street))
+                    }
+                }
+            }
+        }
     }
 
     private fun setStart(draft: MeetupState.Draft, start: StartPoint) {
