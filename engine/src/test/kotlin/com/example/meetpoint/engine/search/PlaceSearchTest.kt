@@ -26,12 +26,26 @@ class PlaceSearchTest {
     }
 
     @Test
-    fun ordersDuplicateNamesByCoordinatesAndNode() {
-        val farther = exact.copy(point = exact.point.copy(latitude = exact.point.latitude + 10))
-        val otherNode = exact.copy(node = 5)
+    fun collapsesSameNameWithin300MetresAndKeepsFartherOnes() {
+        // 1,000 E6 units of latitude are about 111 m.
+        val samePoint = exact.copy(node = 7)
+        val nearby = exact.copy(point = exact.point.copy(latitude = exact.point.latitude + 2_000), node = 5)
+        val farther = exact.copy(point = exact.point.copy(latitude = exact.point.latitude + 4_000), node = 6)
         assertEquals(
-            listOf(exact, otherNode, farther),
-            PlaceSearch(listOf(farther, otherNode, exact)).find("Bandung"),
+            listOf(exact, farther),
+            PlaceSearch(listOf(farther, nearby, samePoint, exact)).find("bandung"),
+        )
+    }
+
+    @Test
+    fun collapsesCaseVariantsAndLongitudeOnlyNeighbours() {
+        val upper = exact.copy(name = "BANDUNG", node = 8)
+        // 2,000 E6 units of longitude are about 220 m here, 4,000 about 440 m.
+        val eastNear = exact.copy(point = exact.point.copy(longitude = exact.point.longitude + 2_000), node = 9)
+        val eastFar = exact.copy(point = exact.point.copy(longitude = exact.point.longitude + 4_000), node = 10)
+        assertEquals(
+            listOf(exact, eastFar),
+            PlaceSearch(listOf(eastFar, eastNear, upper, exact)).find("bandung"),
         )
     }
 }
