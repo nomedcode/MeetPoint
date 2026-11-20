@@ -21,6 +21,7 @@ import com.example.meetpoint.engine.data.RoadGraph
 import com.example.meetpoint.engine.data.VenueCategory
 import com.example.meetpoint.engine.search.FairSearch
 import com.example.meetpoint.engine.search.Origin
+import com.example.meetpoint.engine.search.SearchReplay
 import com.example.meetpoint.engine.search.PlaceSearch
 import com.example.meetpoint.engine.search.TravelMode
 import java.io.IOException
@@ -31,6 +32,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -60,6 +63,25 @@ internal class AppContainer(private val context: Context) : MeetupDataSource {
 
     override suspend fun rank(city: City, friends: List<Origin>, categories: Set<VenueCategory>) =
         withCity(city) { FairSearch.rank(it.data, friends, categories = categories) }
+
+    override suspend fun replay(city: City, friends: List<Origin>, categories: Set<VenueCategory>): ReplayDisplay =
+        replayAtCheckpoint(city, friends, categories) {}
+
+    internal suspend fun replayAtCheckpoint(
+        city: City,
+        friends: List<Origin>,
+        categories: Set<VenueCategory>,
+        onCheckpoint: () -> Unit,
+    ): ReplayDisplay {
+        val requestContext = currentCoroutineContext()
+        return withCity(city) { loaded ->
+            val replay = SearchReplay.record(loaded.data, friends, categories) {
+                onCheckpoint()
+                requestContext.ensureActive()
+            }
+            ReplayDisplay(replay, loaded.data.roads)
+        }
+    }
 
     private suspend fun <T> withCity(city: City, action: (ActiveCity) -> T): T =
         withContext(Dispatchers.Default) {

@@ -43,6 +43,23 @@ object FairSearch {
         friends: List<Origin>,
         metric: Metric = Metric.TIME,
         categories: Set<VenueCategory> = allCategories,
+    ): SearchResult = search(city, friends, metric, categories, null, null)
+
+    internal fun rankForReplay(
+        city: CityData,
+        friends: List<Origin>,
+        categories: Set<VenueCategory>,
+        trace: TraceEvents,
+        checkpoint: () -> Unit,
+    ): SearchResult = search(city, friends, Metric.TIME, categories, trace, checkpoint)
+
+    private fun search(
+        city: CityData,
+        friends: List<Origin>,
+        metric: Metric,
+        categories: Set<VenueCategory>,
+        trace: TraceEvents?,
+        checkpoint: (() -> Unit)?,
     ): SearchResult {
         val roads = city.roads
         val permitted = friends.map { origin ->
@@ -78,6 +95,7 @@ object FairSearch {
             while (frontier.isNotEmpty() && frontier.element().cost == bucket) {
                 val (cost, friend, node) = frontier.remove()
                 val labels = costs[friend]
+                checkpoint?.invoke()
                 if (cost != labels[node]) continue
 
                 val first = firstVenue[node]
@@ -97,6 +115,8 @@ object FairSearch {
                 for (edge in roads.offsets[node] until roads.offsets[node + 1]) {
                     if (modes[edge] == RoadGraph.BLOCKED) continue
                     checkedEdges++
+                    trace?.add(edge, friend, cost)
+                    if (checkedEdges % 1024L == 0L) checkpoint?.invoke()
                     val target = roads.targets[edge]
                     val candidate = cost + weights[edge]
                     if (candidate < labels[target]) {

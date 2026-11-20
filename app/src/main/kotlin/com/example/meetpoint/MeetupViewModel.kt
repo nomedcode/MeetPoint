@@ -24,6 +24,7 @@ internal interface MeetupDataSource {
     suspend fun currentLocation(): PointE6?
     suspend fun snap(city: City, point: PointE6, mode: TravelMode): Origin?
     suspend fun rank(city: City, friends: List<Origin>, categories: Set<VenueCategory>): SearchResult
+    suspend fun replay(city: City, friends: List<Origin>, categories: Set<VenueCategory>): ReplayDisplay
 }
 
 internal enum class MeetupNotice {
@@ -63,6 +64,7 @@ internal sealed interface MeetupState {
         val selectedId: Long? = null,
         val busy: Boolean = true,
         val notice: MeetupNotice? = null,
+        val replay: ReplayState = ReplayState.Off,
     ) : MeetupState
 }
 
@@ -253,8 +255,45 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
         if (results.venues.any { it.venue.id == id }) current.value = results.copy(selectedId = id)
     }
 
+    fun setVisualize(enabled: Boolean) {
+        val results = current.value as? MeetupState.Results ?: return
+        if (!enabled) {
+            if (results.replay != ReplayState.Off) {
+                invalidateRequest()
+                current.value = results.copy(replay = ReplayState.Off)
+            }
+            return
+        }
+        if (results.busy || results.venues.isEmpty() || results.replay != ReplayState.Off) return
+        val loading = results.copy(replay = ReplayState.Loading)
+        current.value = loading
+        val categories = results.category?.let(::setOf) ?: allCategories
+        launchRequest(
+            work = {
+                try {
+                    source.replay(results.city, results.friends.map { it.origin }, categories)
+                } catch (error: OutOfMemoryError) {
+                    throw ReplayTooLarge(error)
+                }
+            },
+            result = { display ->
+                (current.value as? MeetupState.Results)?.let { current.value = it.copy(replay = ReplayState.Ready(display)) }
+            },
+            failed = {
+                (current.value as? MeetupState.Results)?.let { current.value = it.copy(replay = ReplayState.Failed) }
+            },
+        )
+    }
+
+    /** The map could not draw [display]; ignored unless it is still the replay on screen. */
+    fun replayFailed(display: ReplayDisplay) {
+        val results = current.value as? MeetupState.Results ?: return
+        val shown = results.replay as? ReplayState.Ready ?: return
+        if (shown.display === display) current.value = results.copy(replay = ReplayState.Failed)
+    }
+
     private fun rank(results: MeetupState.Results) {
-        val loading = results.copy(venues = emptyList(), selectedId = null, busy = true, notice = null)
+        val loading = results.copy(venues = emptyList(), selectedId = null, busy = true, notice = null, replay = ReplayState.Off)
         current.value = loading
         val categories = results.category?.let(::setOf) ?: allCategories
         launchRequest(
@@ -319,4 +358,6 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
     private companion object {
         val allCategories = VenueCategory.entries.toSet()
     }
+
+    private class ReplayTooLarge(cause: OutOfMemoryError) : Exception(cause)
 }

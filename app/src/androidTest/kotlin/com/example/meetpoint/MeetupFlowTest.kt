@@ -1,7 +1,12 @@
 package com.example.meetpoint
 
 import android.view.View
+import android.view.ViewGroup
 import android.view.KeyEvent
+import android.graphics.RectF
+import android.os.Debug
+import android.os.SystemClock
+import android.util.Log
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,11 +14,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -40,14 +47,38 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.meetpoint.engine.data.City
+import com.example.meetpoint.engine.data.CityData
 import com.example.meetpoint.engine.data.PointE6
+import com.example.meetpoint.engine.data.RoadGraph
 import com.example.meetpoint.engine.data.Venue
 import com.example.meetpoint.engine.data.VenueCategory
 import com.example.meetpoint.engine.search.Origin
 import com.example.meetpoint.engine.search.RankedVenue
 import com.example.meetpoint.engine.search.SearchResult
+import com.example.meetpoint.engine.search.SearchReplay
 import com.example.meetpoint.engine.search.TravelMode
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlin.concurrent.thread
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.PropertyFactory.lineColor
+import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
+import org.maplibre.android.style.layers.PropertyFactory.lineWidth
+import org.maplibre.android.style.sources.GeoJsonSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -59,6 +90,304 @@ class MeetupFlowTest {
     val compose = createComposeRule()
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test
+    fun opacityRevealsRealTraceGeometry() {
+        val source = FakeData()
+        val graph = RoadGraph(
+            intArrayOf(-6_900_000, -6_900_000), intArrayOf(107_600_000, 107_601_000),
+            intArrayOf(0, 1, 1), intArrayOf(1), intArrayOf(100), intArrayOf(1), intArrayOf(1), intArrayOf(1),
+            intArrayOf(0, 0), intArrayOf(), intArrayOf(),
+        )
+        val city = CityData(City.BANDUNG, graph, listOf(source.restaurant.venue.copy(node = 1)), emptyList())
+        val replay = SearchReplay.record(city, listOf(Origin(0, TravelMode.CAR)), VenueCategory.entries.toSet())
+        val geoJson = checkNotNull(buildReplayBuckets(ReplayDisplay(replay, graph)) {})
+        val mapRef = AtomicReference<MapLibreMap>()
+        val styleRef = AtomicReference<Style>()
+        val viewRef = AtomicReference<MapView>()
+        val idle = CountDownLatch(1)
+        compose.setContent {
+            AndroidView(
+                factory = { context ->
+                    MapLibre.getInstance(context.applicationContext)
+                    MapView(context).apply {
+                        viewRef.set(this)
+                        onCreate(null)
+                        onStart()
+                        onResume()
+                        getMapAsync { map ->
+                            map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(-6.9, 107.6005), 16.0))
+                            map.setStyle(Style.Builder().fromJson("""{"version":8,"sources":{},"layers":[]}""")) { style ->
+                                style.addSource(GeoJsonSource("spike-source", geoJson))
+                                style.addLayer(
+                                    LineLayer("spike-line", "spike-source")
+                                        .withProperties(lineColor("#ff0000"), lineWidth(8f), lineOpacity(0f)),
+                                )
+                                addOnDidBecomeIdleListener { idle.countDown() }
+                                mapRef.set(map)
+                                styleRef.set(style)
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            DisposableEffect(Unit) {
+                onDispose {
+                    viewRef.get()?.apply { onPause(); onStop(); onDestroy() }
+                }
+            }
+        }
+        compose.waitUntil(15_000) { styleRef.get() != null }
+        fun rendered(): Int {
+            var count = 0
+            compose.runOnUiThread {
+                val map = mapRef.get()
+                val point = map.projection.toScreenLocation(LatLng(-6.9, 107.6005))
+                count = map.queryRenderedFeatures(RectF(point.x - 10, point.y - 10, point.x + 10, point.y + 10), "spike-line").size
+            }
+            return count
+        }
+        // Let the transparent layer be laid out, then check it still reports nothing as drawn.
+        assertTrue(idle.await(15, TimeUnit.SECONDS))
+        assertEquals(0, rendered())
+        compose.runOnUiThread { styleRef.get().getLayer("spike-line")?.setProperties(lineOpacity(1f)) }
+        compose.waitUntil(15_000) { rendered() > 0 }
+    }
+
+    @Test
+    fun realMapRendersReplayAndRemovesItWhenTurnedOff() {
+        val graph = RoadGraph(
+            intArrayOf(-6_900_000, -6_900_000), intArrayOf(107_600_000, 107_601_000),
+            intArrayOf(0, 1, 1), intArrayOf(1), intArrayOf(100), intArrayOf(1), intArrayOf(1), intArrayOf(1),
+            intArrayOf(0, 0), intArrayOf(), intArrayOf(),
+        )
+        val venue = Venue(1, "Cafe", VenueCategory.CAFE, PointE6(-6_900_000, 107_601_000), 1)
+        val city = CityData(City.BANDUNG, graph, listOf(venue), emptyList())
+        val replay = SearchReplay.record(city, listOf(Origin(0, TravelMode.CAR)), setOf(VenueCategory.CAFE))
+        val visible = mutableStateOf<ReplayDisplay?>(ReplayDisplay(replay, graph))
+        val root = AtomicReference<View>()
+        val map = AtomicReference<MapLibreMap>()
+        compose.setContent {
+            val host = LocalView.current
+            SideEffect { root.set(host.rootView) }
+            MeetPointTheme {
+                MeetupMap(MapScene(City.BANDUNG, venues = listOf(venue), replay = visible.value), {}, {})
+            }
+        }
+        compose.waitUntil(15_000) {
+            compose.runOnUiThread { findMap(root.get())?.getMapAsync { map.set(it) } }
+            map.get() != null
+        }
+        compose.waitUntil(30_000) {
+            var count = 0
+            compose.runOnUiThread {
+                val loaded = map.get()
+                val layers = replayLayerIds().filter { loaded.style?.getLayer(it) != null }
+                if (layers.size == REPLAY_BUCKETS) {
+                    val point = loaded.projection.toScreenLocation(LatLng(-6.9, 107.6005))
+                    count = loaded.queryRenderedFeatures(
+                        RectF(point.x - 10, point.y - 10, point.x + 10, point.y + 10), *layers.toTypedArray(),
+                    ).size
+                }
+            }
+            count > 0
+        }
+        compose.runOnIdle { visible.value = null }
+        compose.waitUntil(5_000) {
+            var removed = false
+            compose.runOnUiThread {
+                val style = map.get().style
+                removed = style != null && style.getSource(REPLAY_SOURCE) == null &&
+                    replayLayerIds().all { style.getLayer(it) == null }
+            }
+            removed
+        }
+    }
+
+    @Test
+    fun replayGeometryOutOfMemoryReportsFailureWithoutCrashing() {
+        val graph = RoadGraph(
+            intArrayOf(-6_900_000, -6_900_000), intArrayOf(107_600_000, 107_601_000),
+            intArrayOf(0, 1, 1), intArrayOf(1), intArrayOf(100), intArrayOf(1), intArrayOf(1), intArrayOf(1),
+            intArrayOf(0, 0), intArrayOf(), intArrayOf(),
+        )
+        val venue = Venue(1, "Cafe", VenueCategory.CAFE, PointE6(-6_900_000, 107_601_000), 1)
+        val city = CityData(City.BANDUNG, graph, listOf(venue), emptyList())
+        val display = ReplayDisplay(SearchReplay.record(city, listOf(Origin(0, TravelMode.CAR)), setOf(VenueCategory.CAFE)), graph)
+        val failed = AtomicReference<ReplayDisplay>()
+        compose.setContent {
+            MeetPointTheme {
+                MeetupMap(
+                    MapScene(City.BANDUNG, venues = listOf(venue), replay = display), {}, {},
+                    onReplayFailed = { failed.set(it) },
+                    buildBuckets = { _, _ -> throw OutOfMemoryError("replay geometry") },
+                )
+            }
+        }
+        compose.waitUntil(30_000) { failed.get() != null }
+        assertTrue(failed.get() === display)
+        compose.onNodeWithTag("meetup-map").assertIsDisplayed()
+    }
+
+    @Test
+    fun sixFriendJabodetabekReplayRendersOnRealMap() {
+        val origins = listOf(
+            Origin(786_967, TravelMode.CAR), Origin(543_091, TravelMode.MOTORBIKE),
+            Origin(551_647, TravelMode.CAR), Origin(324_823, TravelMode.MOTORBIKE),
+            Origin(786_967, TravelMode.MOTORBIKE), Origin(543_091, TravelMode.CAR),
+        )
+        val sample = AtomicBoolean(true)
+        val peakPss = AtomicLong(Debug.getPss() * 1024)
+        val sampler = thread(name = "replay-map-memory", isDaemon = true) {
+            while (sample.get()) {
+                peakPss.accumulateAndGet(Debug.getPss() * 1024, ::maxOf)
+                SystemClock.sleep(250)
+            }
+        }
+        try {
+            val display = runBlocking {
+                withTimeout(60_000) { AppContainer(context).replay(City.JABODETABEK, origins, VenueCategory.entries.toSet()) }
+            }
+            val root = AtomicReference<View>()
+            val map = AtomicReference<MapLibreMap>()
+            val geometryMs = AtomicLong(-1)
+            val geometryAt = AtomicLong(-1)
+            val stages = LongArray(3) { -1 } // style loaded, all layers installed, first replay frame
+            val stagePss = LongArray(3)
+            var clockAtFirstFrame = -2
+            val started = SystemClock.elapsedRealtime()
+            compose.setContent {
+                val host = LocalView.current
+                SideEffect { root.set(host.rootView) }
+                MeetPointTheme {
+                    MeetupMap(
+                        MapScene(City.JABODETABEK, venues = display.replay.result.venues.map { it.venue }, replay = display),
+                        {}, {},
+                        buildBuckets = { replay, checkpoint ->
+                            val begin = SystemClock.elapsedRealtime()
+                            buildReplayBuckets(replay, checkpoint).also {
+                                geometryMs.set(SystemClock.elapsedRealtime() - begin)
+                                geometryAt.set(SystemClock.elapsedRealtime() - started)
+                            }
+                        },
+                    )
+                }
+            }
+            compose.waitUntil(20_000) {
+                compose.runOnUiThread { findMap(root.get())?.getMapAsync { map.set(it) } }
+                map.get() != null
+            }
+            fun mark(stage: Int) {
+                if (stages[stage] < 0) {
+                    stages[stage] = SystemClock.elapsedRealtime() - started
+                    stagePss[stage] = peakPss.get()
+                }
+            }
+            val layerIds = replayLayerIds()
+            fun revealed(style: Style) = layerIds.count { (style.getLayer(it) as? LineLayer)?.lineOpacity?.value == 1f }
+            val revealedAtFrames = mutableSetOf<Int>() // touched on the main thread only
+            var frames: MapView.OnDidFinishRenderingFrameListener? = null
+            try {
+                compose.waitUntil(90_000) {
+                    var rendered = false
+                    compose.runOnUiThread {
+                        val loaded = map.get()
+                        val style = loaded.style
+                        val view = findMap(root.get())
+                        if (style != null) mark(0)
+                        if (style != null && view != null && layerIds.all { style.getLayer(it) != null }) {
+                            mark(1)
+                            if (frames == null) {
+                                frames = MapView.OnDidFinishRenderingFrameListener { _, _, _ ->
+                                    val count = loaded.style?.let(::revealed) ?: 0
+                                    if (count > 0) {
+                                        if (stages[2] < 0) clockAtFirstFrame = count - 1
+                                        mark(2)
+                                        revealedAtFrames.add(count)
+                                    }
+                                }.also(view::addOnDidFinishRenderingFrameListener)
+                            }
+                            val shown = layerIds.take(revealed(style))
+                            rendered = shown.size == REPLAY_BUCKETS && loaded.queryRenderedFeatures(
+                                RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()), *shown.toTypedArray(),
+                            ).isNotEmpty()
+                        }
+                    }
+                    rendered
+                }
+            } finally {
+                compose.runOnUiThread { frames?.let { findMap(root.get())?.removeOnDidFinishRenderingFrameListener(it) } }
+            }
+            var framesDuringReveal = 0
+            compose.runOnUiThread { framesDuringReveal = revealedAtFrames.count { it < REPLAY_BUCKETS } }
+            Log.i(
+                "MeetPointPerformance",
+                "replay map area=jabodetabek friends=6 renderMs=${SystemClock.elapsedRealtime() - started} peakPssBytes=${peakPss.get()} " +
+                    "styleAtMs=${stages[0]} geometryMs=${geometryMs.get()} geometryDoneAtMs=${geometryAt.get()} " +
+                    "layersAtMs=${stages[1]} firstFrameAtMs=${stages[2]} clockAtFirstFrame=$clockAtFirstFrame " +
+                    "revealStepsDrawn=$framesDuringReveal " +
+                    "peakPssAtStyle=${stagePss[0]} peakPssAtLayers=${stagePss[1]} peakPssAtFirstFrame=${stagePss[2]}",
+            )
+            assertTrue("reveal must still be running at the first frame: $clockAtFirstFrame", clockAtFirstFrame in 0 until REPLAY_BUCKETS / 2)
+            assertTrue("reveal steps drawn: $framesDuringReveal", framesDuringReveal >= REPLAY_BUCKETS / 2)
+        } finally {
+            sample.set(false)
+            sampler.join()
+        }
+    }
+
+    @Test
+    fun cancellingReplayReleasesRealCityLock() = runBlocking {
+        val container = AppContainer(context)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val replay = async(Dispatchers.Default) {
+            container.replayAtCheckpoint(
+                City.BANDUNG, listOf(Origin(1_592, TravelMode.MOTORBIKE)), VenueCategory.entries.toSet(),
+            ) {
+                entered.countDown()
+                release.await(15, TimeUnit.SECONDS)
+            }
+        }
+        try {
+            assertTrue(withContext(Dispatchers.IO) { entered.await(15, TimeUnit.SECONDS) })
+            replay.cancel()
+        } finally {
+            release.countDown()
+        }
+        withTimeout(10_000) { replay.join() }
+        val lookup = withTimeout(10_000) { container.lookup(City.BANDUNG, "Stasiun Bandung") }
+        assertTrue(lookup.options.isNotEmpty())
+    }
+
+    @Test
+    fun visualizeShowsCountsAndCanBeTurnedOff() {
+        val source = FakeData()
+        val model = MeetupViewModel(source)
+        compose.setContent {
+            MeetPointTheme {
+                MeetupScreen(model, requestLocation = {}, openDirections = {}, mapContent = { _, _, _ -> })
+            }
+        }
+        compose.runOnIdle {
+            model.selectArea(City.BANDUNG)
+            for (name in listOf("Dewi", "Rafi")) {
+                model.openAddFriend()
+                model.setName(name)
+                model.tapMap(source.start)
+                model.addFriend()
+            }
+            model.showResults()
+        }
+        compose.onNodeWithTag("visualize-toggle").performClick()
+        compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.replay is ReplayState.Ready }
+        compose.onNodeWithText(context.getString(R.string.replay_lockstep_count, 0L)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.replay_separate_count, 0L)).assertIsDisplayed()
+        compose.onNodeWithTag("visualize-toggle").performClick()
+        compose.runOnIdle { assertTrue((model.state.value as MeetupState.Results).replay is ReplayState.Off) }
+        compose.onNodeWithTag("venue-5").assertIsDisplayed()
+    }
 
     @Test
     fun addsFriendsAndShowsEstimatedEtas() {
@@ -320,6 +649,16 @@ class MeetupFlowTest {
 
     private fun top(tag: String) = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot.top
 
+    private fun replayLayerIds() = (0 until REPLAY_BUCKETS).map { "$REPLAY_LAYER-$it" }
+
+    private fun findMap(view: View): MapView? {
+        if (view is MapView) return view
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) findMap(view.getChildAt(index))?.let { return it }
+        }
+        return null
+    }
+
     private fun inCard(id: Long, text: String): SemanticsNodeInteraction =
         compose.onNode(hasText(text) and hasAnyAncestor(hasTestTag("venue-$id")), useUnmergedTree = true)
 
@@ -355,5 +694,14 @@ class MeetupFlowTest {
         override suspend fun snap(city: City, point: PointE6, mode: TravelMode) = Origin(0, mode)
         override suspend fun rank(city: City, friends: List<Origin>, categories: Set<VenueCategory>) =
             SearchResult(listOf(restaurant, cafe).filter { it.venue.category in categories }, 5, true)
+        override suspend fun replay(city: City, friends: List<Origin>, categories: Set<VenueCategory>): ReplayDisplay {
+            val roads = RoadGraph(
+                intArrayOf(start.latitude), intArrayOf(start.longitude), intArrayOf(0, 0),
+                intArrayOf(), intArrayOf(), intArrayOf(), intArrayOf(), intArrayOf(),
+                intArrayOf(0), intArrayOf(), intArrayOf(),
+            )
+            val data = CityData(city, roads, listOf(restaurant.venue, cafe.venue), emptyList())
+            return ReplayDisplay(SearchReplay.record(data, friends, categories), roads)
+        }
     }
 }

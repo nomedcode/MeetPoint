@@ -8,9 +8,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.meetpoint.engine.data.City
 import com.example.meetpoint.engine.data.CityFiles
+import com.example.meetpoint.engine.data.PointE6
+import com.example.meetpoint.engine.data.RoadGraph
 import com.example.meetpoint.engine.data.VenueCategory
 import com.example.meetpoint.engine.search.FairSearch
 import com.example.meetpoint.engine.search.Origin
+import com.example.meetpoint.engine.search.SearchReplay
 import com.example.meetpoint.engine.search.TravelMode
 import java.io.FilterInputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -43,6 +46,76 @@ class PerformanceSmokeTest {
         withStartIndexes = true,
         searchBudgetMs = 2_000,
     )
+
+    @Test
+    fun bandungReplayFourFriends() = measureReplay(City.BANDUNG, bandungFriends)
+
+    @Test
+    fun bandungReplaySixFriends() = measureReplay(City.BANDUNG, bandungFriends, addedFriends = 2)
+
+    @Test
+    fun jabodetabekReplayFourFriends() = measureReplay(City.JABODETABEK, jabodetabekFriends)
+
+    @Test
+    fun jabodetabekReplaySixFriends() = measureReplay(City.JABODETABEK, jabodetabekFriends, addedFriends = 2)
+
+    /** Adds friends at the first starts with the other mode, snapped again as the app does for a new mode. */
+    private fun withOtherModes(roads: RoadGraph, indexes: Map<TravelMode, RoadStartIndex>, friends: List<Origin>, count: Int) =
+        friends + friends.take(count).map {
+            val mode = if (it.mode == TravelMode.CAR) TravelMode.MOTORBIKE else TravelMode.CAR
+            val point = PointE6(roads.latitudes[it.node], roads.longitudes[it.node])
+            Origin(checkNotNull(indexes.getValue(mode).nearest(point)), mode)
+        }
+
+    private fun measureReplay(area: City, baseFriends: List<Origin>, addedFriends: Int = 0) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        Runtime.getRuntime().gc()
+        val initialManaged = managedBytes()
+        val initialNative = Debug.getNativeHeapAllocatedSize()
+        val peakManaged = AtomicLong(initialManaged)
+        val peakPss = AtomicLong(Debug.getPss() * 1024)
+        val sampling = AtomicBoolean(true)
+        val sampler = thread(name = "replay-memory-sample", isDaemon = true) {
+            var nextPssSample = 0L
+            while (sampling.get()) {
+                peakManaged.accumulateAndGet(managedBytes(), ::maxOf)
+                if (SystemClock.elapsedRealtime() >= nextPssSample) {
+                    peakPss.accumulateAndGet(Debug.getPss() * 1024, ::maxOf)
+                    nextPssSample = SystemClock.elapsedRealtime() + 250
+                }
+                SystemClock.sleep(5)
+            }
+        }
+        try {
+            val city = CityFiles.read(area) { name ->
+                context.assets.open("cities/${area.id}/$name")
+            }
+            val indexes = listOf(TravelMode.CAR, TravelMode.MOTORBIKE).associateWith { RoadStartIndex(city.roads, it) }
+            val friends = withOtherModes(city.roads, indexes, baseFriends, addedFriends)
+            val start = SystemClock.elapsedRealtimeNanos()
+            val replay = SearchReplay.record(city, friends, VenueCategory.entries.toSet())
+            val elapsedMs = (SystemClock.elapsedRealtimeNanos() - start) / NANOS_PER_MILLISECOND
+            peakManaged.accumulateAndGet(managedBytes(), ::maxOf)
+            val nativeDelta = (Debug.getNativeHeapAllocatedSize() - initialNative).coerceAtLeast(0)
+            val engineBytes = peakManaged.get() - initialManaged + nativeDelta
+            val geometryStart = SystemClock.elapsedRealtimeNanos()
+            val geometry = buildReplayBuckets(ReplayDisplay(replay, city.roads)) {}
+            val geometryMs = (SystemClock.elapsedRealtimeNanos() - geometryStart) / NANOS_PER_MILLISECOND
+            val geometryChars = geometry?.length?.toLong() ?: 0L
+            peakPss.accumulateAndGet(Debug.getPss() * 1024, ::maxOf)
+            val evidence = "replay area=${area.id} friends=${friends.size} preparationMs=$elapsedMs " +
+                "events=${replay.events.size} engineBytes=$engineBytes indexes=${indexes.size} " +
+                "geometryMs=$geometryMs geometryChars=$geometryChars peakPssBytes=${peakPss.get()}"
+            instrumentation.sendStatus(0, Bundle().apply { putString("stream", "\n$evidence\n") })
+            Log.i("MeetPointPerformance", evidence)
+            assertTrue(evidence, replay.events.size.toLong() == replay.result.checkedEdges)
+            assertTrue(evidence, engineBytes <= 150_000_000)
+        } finally {
+            sampling.set(false)
+            sampler.join()
+        }
+    }
 
     private fun measure(
         area: City,

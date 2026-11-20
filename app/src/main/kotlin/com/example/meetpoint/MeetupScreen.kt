@@ -53,6 +53,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -74,6 +75,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -101,6 +103,7 @@ internal data class MapScene(
     val venues: List<Venue> = emptyList(),
     val selectedId: Long? = null,
     val ranking: Boolean = false,
+    val replay: ReplayDisplay? = null,
 )
 
 internal typealias MapContent = @Composable (MapScene, (PointE6) -> Unit, (Long) -> Unit) -> Unit
@@ -117,15 +120,20 @@ internal fun MeetupScreen(
     requestLocation: () -> Unit,
     openDirections: (PointE6) -> Unit,
     modifier: Modifier = Modifier,
-    mapContent: MapContent = { scene, tapMap, selectVenue -> MeetupMap(scene, tapMap, selectVenue) },
+    mapContent: MapContent = { scene, tapMap, selectVenue ->
+        MeetupMap(scene, tapMap, selectVenue, onReplayFailed = model::replayFailed)
+    },
 ) {
     val screen = model.state.collectAsStateWithLifecycle().value
     val scene = when (screen) {
         MeetupState.Home -> MapScene(city = null)
         is MeetupState.Friends -> MapScene(screen.city)
         is MeetupState.Draft -> MapScene(screen.city, start = screen.start?.point)
-        is MeetupState.Results -> remember(screen.city, screen.venues, screen.selectedId, screen.busy) {
-            MapScene(screen.city, venues = screen.venues.map { it.venue }, selectedId = screen.selectedId, ranking = screen.busy)
+        is MeetupState.Results -> remember(screen.city, screen.venues, screen.selectedId, screen.busy, screen.replay) {
+            MapScene(
+                screen.city, venues = screen.venues.map { it.venue }, selectedId = screen.selectedId,
+                ranking = screen.busy, replay = (screen.replay as? ReplayState.Ready)?.display,
+            )
         }
     }
     BackHandler(enabled = screen != MeetupState.Home) { model.back() }
@@ -328,6 +336,34 @@ private fun ResultsPanel(
         content = {
             Text(stringResource(R.string.compare_venues), style = MaterialTheme.typography.titleLarge)
             CategoryPicker(results.category, enabled = !results.busy, onSelect = model::setCategory)
+            if (results.venues.isNotEmpty()) {
+                val visualizeLabel = stringResource(R.string.visualize_search)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(visualizeLabel, style = MaterialTheme.typography.bodyLarge)
+                    Switch(
+                        checked = results.replay != ReplayState.Off,
+                        onCheckedChange = model::setVisualize,
+                        modifier = Modifier.testTag("visualize-toggle").semantics {
+                            contentDescription = visualizeLabel
+                        },
+                    )
+                }
+                when (val replay = results.replay) {
+                    ReplayState.Off -> Unit
+                    ReplayState.Loading -> Busy(R.string.preparing_replay)
+                    ReplayState.Failed -> Text(stringResource(R.string.replay_failed))
+                    is ReplayState.Ready -> {
+                        SecondaryText(stringResource(R.string.replay_lockstep_count, replay.display.replay.result.checkedEdges))
+                        SecondaryText(stringResource(R.string.replay_separate_count, replay.display.replay.separateCheckedEdges))
+                        results.friends.forEachIndexed { index, friend ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(12.dp).background(replayColors[index % replayColors.size], CircleShape))
+                                Text(friend.name, modifier = Modifier.padding(start = 8.dp))
+                            }
+                        }
+                    }
+                }
+            }
             if (results.venues.isNotEmpty()) {
                 Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     results.venues.forEach { ranked ->

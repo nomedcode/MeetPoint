@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,19 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.meetpoint.engine.data.City
 import com.example.meetpoint.engine.data.PointE6
+import kotlin.coroutines.resume
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -62,6 +76,7 @@ import org.maplibre.android.style.layers.PropertyFactory.circleRadius
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeColor
 import org.maplibre.android.style.layers.PropertyFactory.circleStrokeWidth
 import org.maplibre.android.style.layers.PropertyFactory.lineColor
+import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
@@ -79,6 +94,10 @@ private const val PIN_LAYER = "meetup-alternatives"
 private const val CENTER_LAYER = "meetup-center"
 private const val SELECTED_LAYER = "meetup-selected"
 private const val START_LAYER = "meetup-start"
+internal const val REPLAY_SOURCE = "meetpoint-replay-source"
+/** Bucket layers are `meetpoint-replay-line-0` through `meetpoint-replay-line-29`, earliest first. */
+internal const val REPLAY_LAYER = "meetpoint-replay-line"
+private const val REPLAY_IDLE_TIMEOUT_MS = 15_000L
 private const val PIN_TOUCH_DP = 24f
 private const val PIN_GAP_DP = 32f
 
@@ -92,6 +111,8 @@ internal fun MeetupMap(
     tapMap: (PointE6) -> Unit,
     selectVenue: (Long) -> Unit,
     styleUrl: String = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) DARK_STYLE_URL else STYLE_URL,
+    onReplayFailed: (ReplayDisplay) -> Unit = {},
+    buildBuckets: (ReplayDisplay, () -> Unit) -> String? = ::buildReplayBuckets,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -270,6 +291,31 @@ internal fun MeetupMap(
             view.removeOnLayoutChangeListener(layoutListener)
         }
     }
+    val replayFailed by rememberUpdatedState(onReplayFailed)
+    val replayBuckets by rememberUpdatedState(buildBuckets)
+    LaunchedEffect(scene.replay) {
+        val display = scene.replay ?: return@LaunchedEffect
+        suspend fun build(): String? {
+            val jobContext = currentCoroutineContext()
+            return try {
+                withContext(Dispatchers.Default) {
+                    replayBuckets(display) { jobContext.ensureActive() }
+                }
+            } catch (_: OutOfMemoryError) {
+                replayFailed(display)
+                null
+            }
+        }
+        // Build the geometry while the style may still be loading; rebuild only if the style is replaced.
+        var prebuilt: Deferred<String?>? = async { build() }
+        snapshotFlow { style }.filterNotNull().collectLatest { ready ->
+            val first = prebuilt
+            prebuilt = null
+            // Null means geometry ran out of memory (already reported) or no road was checked.
+            val geoJson = (if (first != null) first.await() else build()) ?: return@collectLatest
+            installReplay(ready, view, geoJson) { replayFailed(display) }
+        }
+    }
 
     Box(Modifier.fillMaxSize().testTag("meetup-map").semantics { contentDescription = description }) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
@@ -309,6 +355,68 @@ private fun pointLayer(id: String, kind: String, color: String, stroke: String, 
         .withProperties(circleRadius(radius), circleColor(color), circleStrokeColor(stroke), circleStrokeWidth(2f))
 
 private fun Color.hex(): String = String.format(Locale.ROOT, "#%06X", 0xFFFFFF and toArgb())
+
+/**
+ * Adds every friend's checked roads as one source and one transparent line layer per time bucket, waits until
+ * MapLibre has laid them out, then reveals the buckets over about three seconds and pulses the winner.
+ * Revealing only changes opacity, a paint property, so no bucket is laid out again. Layers are removed when the
+ * caller is cancelled.
+ */
+private suspend fun installReplay(
+    ready: Style,
+    view: MapView,
+    geoJson: String,
+    failed: () -> Unit,
+) = withContext(Dispatchers.Main.immediate) {
+    val layerIds = (0 until REPLAY_BUCKETS).map { "$REPLAY_LAYER-$it" }
+    var sourceAdded = false
+    try {
+        ready.addSource(GeoJsonSource(REPLAY_SOURCE, geoJson))
+        sourceAdded = true
+        val color = Expression.match(
+            Expression.mod(Expression.get("friend"), Expression.literal(replayColors.size)),
+            Expression.color(replayColors.first().toArgb()),
+            *replayColors.mapIndexed { index, it -> Expression.stop(index, Expression.color(it.toArgb())) }.toTypedArray(),
+        )
+        layerIds.forEachIndexed { bucket, layerId ->
+            ready.addLayerBelow(
+                LineLayer(layerId, REPLAY_SOURCE)
+                    .withFilter(Expression.eq(Expression.get("t"), Expression.literal(bucket)))
+                    .withProperties(lineColor(color), lineWidth(3f), lineOpacity(0f)),
+                CENTER_LAYER,
+            )
+        }
+        // Reveal only once the hidden layers are laid out; a map that never settles still starts after the timeout.
+        withTimeoutOrNull(REPLAY_IDLE_TIMEOUT_MS) { view.awaitIdle() }
+        for (layerId in layerIds) {
+            ready.getLayer(layerId)?.setProperties(lineOpacity(1f))
+            delay(100)
+        }
+        val halo = ready.getLayerAs<CircleLayer>(HALO_LAYER)
+        for (radius in listOf(26f, 30f, 26f, 22f)) {
+            halo?.setProperties(circleRadius(radius))
+            delay(100)
+        }
+        awaitCancellation()
+    } catch (_: OutOfMemoryError) {
+        failed()
+    } finally {
+        ready.getLayerAs<CircleLayer>(HALO_LAYER)?.setProperties(circleRadius(22f))
+        layerIds.forEach { ready.removeLayer(it) }
+        if (sourceAdded) ready.removeSource(REPLAY_SOURCE)
+    }
+}
+
+private suspend fun MapView.awaitIdle() = suspendCancellableCoroutine { continuation ->
+    val listener = object : MapView.OnDidBecomeIdleListener {
+        override fun onDidBecomeIdle() {
+            removeOnDidBecomeIdleListener(this)
+            if (continuation.isActive) continuation.resume(Unit)
+        }
+    }
+    addOnDidBecomeIdleListener(listener)
+    continuation.invokeOnCancellation { post { removeOnDidBecomeIdleListener(listener) } }
+}
 
 private fun allAreas(): LatLngBounds = LatLngBounds.from(
     City.entries.maxOf { it.north } / 1e6,
