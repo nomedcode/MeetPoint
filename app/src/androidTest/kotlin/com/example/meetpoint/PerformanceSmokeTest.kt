@@ -1,9 +1,19 @@
 package com.example.meetpoint
 
+import android.graphics.RectF
 import android.os.Bundle
 import android.os.Debug
 import android.os.SystemClock
 import android.util.Log
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.meetpoint.engine.data.City
@@ -18,11 +28,17 @@ import com.example.meetpoint.engine.search.TravelMode
 import java.io.FilterInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
 import kotlin.concurrent.thread
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.style.layers.LineLayer
 
 @RunWith(AndroidJUnit4::class)
 class PerformanceSmokeTest {
@@ -224,6 +240,159 @@ class PerformanceSmokeTest {
         val jabodetabekFriends = listOf(
             Origin(786_967, TravelMode.CAR), Origin(543_091, TravelMode.MOTORBIKE),
             Origin(551_647, TravelMode.CAR), Origin(324_823, TravelMode.MOTORBIKE),
+        )
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+class ReplayTapPerformanceTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @Test
+    fun bandungTapFourFriends() = measureTap(City.BANDUNG, bandungStarts)
+
+    @Test
+    fun bandungTapSixFriends() = measureTap(City.BANDUNG, plusOtherModes(bandungStarts))
+
+    @Test
+    fun jabodetabekTapFourFriends() = measureTap(City.JABODETABEK, jabodetabekStarts)
+
+    @Test
+    fun jabodetabekTapSixFriends() = measureTap(City.JABODETABEK, plusOtherModes(jabodetabekStarts))
+
+    /** Repeats the first two starts with the other mode, like the replay benchmark's six-friend runs. */
+    private fun plusOtherModes(starts: List<Pair<PointE6, TravelMode>>) = starts + starts.take(2).map { (point, mode) ->
+        point to if (mode == TravelMode.CAR) TravelMode.MOTORBIKE else TravelMode.CAR
+    }
+
+    /**
+     * Drives the real screen, `AppContainer` and map, then times the Visualize button from the tap to the first
+     * frame with a revealed road, to the frame with every bucket revealed (the winner pulse starts next), and to
+     * the end of playback.
+     */
+    private fun measureTap(area: City, starts: List<Pair<PointE6, TravelMode>>) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val peakPss = AtomicLong(Debug.getPss() * 1024)
+        val sampling = AtomicBoolean(true)
+        val sampler = thread(name = "tap-memory-sample", isDaemon = true) {
+            while (sampling.get()) {
+                peakPss.accumulateAndGet(Debug.getPss() * 1024, ::maxOf)
+                SystemClock.sleep(250)
+            }
+        }
+        val root = AtomicReference<View>()
+        val map = AtomicReference<MapLibreMap>()
+        var frames: MapView.OnDidFinishRenderingFrameListener? = null
+        try {
+            val model = MeetupViewModel(AppContainer(instrumentation.targetContext))
+            compose.setContent {
+                val host = LocalView.current
+                SideEffect { root.set(host.rootView) }
+                MeetPointTheme { MeetupScreen(model, requestLocation = {}, openDirections = {}) }
+            }
+            compose.runOnIdle { model.selectArea(area) }
+            starts.forEachIndexed { index, (point, mode) ->
+                compose.runOnIdle {
+                    model.openAddFriend()
+                    model.setName("Friend ${index + 1}")
+                    model.setMode(mode)
+                    model.tapMap(point)
+                    model.addFriend()
+                }
+                compose.waitUntil(60_000) { (model.state.value as? MeetupState.Friends)?.friends?.size == index + 1 }
+            }
+            val rankStart = SystemClock.elapsedRealtime()
+            compose.runOnIdle { model.showResults() }
+            compose.waitUntil(60_000) { (model.state.value as? MeetupState.Results)?.busy == false }
+            val rankMs = SystemClock.elapsedRealtime() - rankStart
+            compose.waitUntil(60_000) { (model.state.value as? MeetupState.Results)?.routes != null }
+            val routesMs = SystemClock.elapsedRealtime() - rankStart - rankMs
+            compose.waitUntil(30_000) {
+                compose.runOnUiThread {
+                    findMap(root.get())?.getMapAsync { map.set(it) }
+                    map.get()?.style != null
+                }
+            }
+
+            val layerIds = (0 until REPLAY_BUCKETS).map { "$REPLAY_LAYER-$it" }
+            val mapBounds = compose.onNodeWithTag("meetup-map").fetchSemanticsNode().boundsInRoot
+            val backBottom = compose.onNodeWithContentDescription(instrumentation.targetContext.getString(R.string.back))
+                .fetchSemanticsNode().boundsInRoot.bottom
+            val panelTop = compose.onNodeWithTag("results-panel-toggle").fetchSemanticsNode().boundsInRoot.top
+            val exposedMap = RectF(0f, backBottom - mapBounds.top, mapBounds.width, panelTop - mapBounds.top)
+            check(!exposedMap.isEmpty) { "No exposed map area in ${area.id}" }
+            val firstRoadAt = AtomicLong(-1)
+            val allRoadsAt = AtomicLong(-1)
+            compose.runOnUiThread {
+                val view = checkNotNull(findMap(root.get()))
+                val loadedMap = map.get()
+                frames = MapView.OnDidFinishRenderingFrameListener { _, _, _ ->
+                    if (firstRoadAt.get() >= 0 && allRoadsAt.get() >= 0) {
+                        return@OnDidFinishRenderingFrameListener
+                    }
+                    val style = loadedMap.style ?: return@OnDidFinishRenderingFrameListener
+                    val revealed = layerIds.filter { (style.getLayer(it) as? LineLayer)?.lineOpacity?.value == 1f }
+                    val now = SystemClock.elapsedRealtime()
+                    if (firstRoadAt.get() < 0 && revealed.isNotEmpty() &&
+                        loadedMap.queryRenderedFeatures(exposedMap, *revealed.toTypedArray()).isNotEmpty()
+                    ) {
+                        firstRoadAt.set(now)
+                    }
+                    if (revealed.size == REPLAY_BUCKETS) allRoadsAt.compareAndSet(-1, now)
+                }.also(view::addOnDidFinishRenderingFrameListener)
+            }
+            var tapAt = -1L
+            compose.onNodeWithTag("visualize-button").performSemanticsAction(SemanticsActions.OnClick) { click ->
+                tapAt = SystemClock.elapsedRealtime()
+                check(click()) { "Visualize click was rejected in ${area.id}" }
+            }
+            var spread: Boolean? = null
+            compose.waitUntil(60_000) {
+                val replay = (model.state.value as? MeetupState.Results)?.replay
+                check(replay != ReplayState.Failed) { "Replay failed in ${area.id}" }
+                if (replay is ReplayState.Playing) spread = replay.spread != null
+                spread != null && replay == ReplayState.Off
+            }
+            val playbackMs = SystemClock.elapsedRealtime() - tapAt
+
+            val results = model.state.value as MeetupState.Results
+            val firstRoadMs = if (firstRoadAt.get() < 0) -1 else firstRoadAt.get() - tapAt
+            val pulseStartMs = if (allRoadsAt.get() < 0) -1 else allRoadsAt.get() - tapAt
+            val evidence = "tap area=${area.id} friends=${starts.size} nodes=${results.friends.map { it.origin.node }} " +
+                "checkedRoads=${results.checkedRoads} spread=$spread rankMs=$rankMs routesMs=$routesMs " +
+                "firstRoadMs=$firstRoadMs pulseStartMs=$pulseStartMs playbackMs=$playbackMs " +
+                "peakPssBytes=${peakPss.get()}"
+            instrumentation.sendStatus(0, Bundle().apply { putString("stream", "\n$evidence\n") })
+            Log.i("MeetPointPerformance", evidence)
+            assertEquals(evidence, results.checkedRoads <= SPREAD_ROAD_LIMIT, spread)
+            assertTrue(evidence, firstRoadMs in 0..5_000)
+            assertTrue(evidence, pulseStartMs in firstRoadMs..playbackMs)
+            assertTrue(evidence, peakPss.get() < 1_000_000_000)
+        } finally {
+            compose.runOnUiThread { frames?.let { findMap(root.get())?.removeOnDidFinishRenderingFrameListener(it) } }
+            sampling.set(false)
+            sampler.join()
+        }
+    }
+
+    private fun findMap(view: View?): MapView? {
+        if (view is MapView) return view
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) findMap(view.getChildAt(index))?.let { return it }
+        }
+        return null
+    }
+
+    private companion object {
+        // The coordinates of the engine benchmark nodes, so the tap tests snap friends through the real app.
+        val bandungStarts = listOf(
+            PointE6(-6_893_348, 107_609_567) to TravelMode.MOTORBIKE, PointE6(-6_912_625, 107_602_510) to TravelMode.CAR,
+            PointE6(-6_925_382, 107_636_133) to TravelMode.MOTORBIKE, PointE6(-6_930_218, 107_586_548) to TravelMode.CAR,
+        )
+        val jabodetabekStarts = listOf(
+            PointE6(-6_133_994, 106_813_665) to TravelMode.CAR, PointE6(-6_190_985, 106_767_567) to TravelMode.MOTORBIKE,
+            PointE6(-6_289_200, 106_774_274) to TravelMode.CAR, PointE6(-6_265_087, 106_885_461) to TravelMode.MOTORBIKE,
         )
     }
 }

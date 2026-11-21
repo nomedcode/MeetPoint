@@ -33,9 +33,9 @@ class SearchReplayTest {
     @Test
     fun replaysIdenticalOrderAndWinner() {
         val city = city(
-            4,
-            listOf(Road(0, 1, 10), Road(0, 2, 1), Road(2, 1, 1), Road(1, 3, 1)),
-            listOf(venue(1, 1), venue(2, 3, VenueCategory.MALL)),
+            5,
+            listOf(Road(0, 1, 10), Road(0, 2, 1), Road(2, 1, 1), Road(1, 3, 1), Road(3, 4, 1)),
+            listOf(venue(1, 1), venue(2, 3, VenueCategory.MALL), venue(3, 3), venue(4, 4, VenueCategory.MALL)),
         )
         val friends = listOf(Origin(0, TravelMode.CAR), Origin(0, TravelMode.MOTORBIKE))
         val cafes = setOf(VenueCategory.CAFE)
@@ -44,9 +44,10 @@ class SearchReplayTest {
         assertEquals(first.events, again.events)
         assertEquals(first.result, again.result)
         assertEquals(first.separateCheckedEdges, again.separateCheckedEdges)
-        assertEquals(1L, first.result.venues.first().venue.id)
+        assertEquals(listOf(1L, 3L), first.result.venues.map { it.venue.id })
         val malls = SearchReplay.record(city, friends, setOf(VenueCategory.MALL))
-        assertEquals(2L, malls.result.venues.first().venue.id)
+        assertEquals(listOf(2L, 4L), malls.result.venues.map { it.venue.id })
+        assertEquals(FairSearch.rank(city, friends, categories = setOf(VenueCategory.MALL)), malls.result)
         assertEquals(FairSearch.rank(city, friends, categories = cafes), first.result)
         assertEquals(first.result.checkedEdges, first.events.size.toLong())
         assertEquals(listOf(0, 0, 1, 1), first.events.take(4).map { it.friendIndex })

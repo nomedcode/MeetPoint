@@ -164,6 +164,50 @@ Jabodetabek, and six Jabodetabek friends checked 834,666, so large searches anim
 only the routes and never record the trace. Both animations and the static routes draw
 each road once, in the color of the friend whose search reached it first.
 
+### Search replay measurements
+
+The renderer uses 30 line layers filtered by time bucket and reveals them by changing
+their opacity. The cached MapLibre Native Android 13.7.1 AAR contains the style
+global-state methods and `Expression.globalState`. The reason for choosing opacity
+buckets was not recorded.
+
+The engine replay benchmark ran on the Pixel_7 emulator on 2026-11-21. It
+records the complete trace for both areas, including the Jabodetabek traces that the
+interactive routes-only path skips. Prep measures trace recording. Geometry measures
+the subsequent bucket geometry build.
+
+| Area | Friends | Trace events | Prep (ms) | Geometry (ms) | Engine memory (bytes) | Peak app PSS (bytes) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Bandung | 4 | 56,167 | 317.7 | 97.7 | 47,146,160 | 293,552,128 |
+| Bandung | 6 | 88,827 | 497.3 | 133.8 | 39,462,448 | 297,726,976 |
+| Jabodetabek | 4 | 434,954 | 2,022.5 | 761.3 | 117,480,016 | 379,200,512 |
+| Jabodetabek | 6 | 834,666 | 2,984.3 | 1,095.7 | 135,696,384 | 414,848,000 |
+
+The interactive benchmark ran each case separately on Pixel_7 with 2,560 MiB of
+emulated RAM. Ranking and route calculation finish before the Visualize action.
+First road is the first completed
+frame with a rendered feature from a revealed layer in the exposed map. Pulse timing
+uses the completed frame where all 30 buckets are revealed, just before the winner
+pulse. Playback measures from Visualize to the replay returning to its idle state. App
+PSS is sampled every 250 ms during the scenario, including setup.
+
+| Area | Friends | Playback mode | Checked roads | Rank (ms) | Routes (ms) | First road (ms) | Pulse proxy (ms) | Playback (ms) | Peak app PSS (bytes) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Bandung | 4 | Spread | 56,167 | 253 | 138 | 3,626 | 6,636 | 7,147 | 347,706,368 |
+| Bandung | 6 | Spread | 88,827 | 199 | 292 | 3,594 | 6,563 | 7,002 | 358,089,728 |
+| Jabodetabek | 4 | Routes only | 434,954 | 582 | 487 | 914 | 3,888 | 4,402 | 340,160,512 |
+| Jabodetabek | 6 | Routes only | 834,666 | 812 | 922 | 548 | 3,535 | 4,098 | 337,563,648 |
+
+All four interactive runs met the five-second first-road target and stayed below
+1 GB peak app PSS. All four engine replay runs stayed within the 150 MB engine
+memory budget.
+
+The full connected suite also passed all 29 tests on Pixel_7 with 3,072 MiB.
+With four and six friends respectively, the first visible road took 1,465 and
+1,766 ms in Bandung and 1,221 and 549 ms in Jabodetabek. The highest sampled
+app PSS across those four cases was 508,884,992 bytes. The highest engine replay
+memory measurement was 135,692,288 bytes.
+
 ### Jakarta reference check
 
 The reel identifies Halim by name. Use the Halim passenger terminal as the proxy
