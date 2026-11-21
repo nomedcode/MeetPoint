@@ -154,7 +154,7 @@ Basemap requests, optional geocoding, directions and WhatsApp sharing use extern
 | Golden tests in both areas | For each area, a distance-only test uses four friends at selected landmarks and pins the winning venue and longest trip after checking them against the map. Demo ranking continues to use estimated time. |
 | Data and links | Run the same valid and invalid JSON link vectors through Kotlin and JavaScript. Verify on-device reply import and that session data expires by 24 hours. |
 | Android behavior | Run ViewModel unit tests, a Compose UI test of the main flow, and the manual demo checklist on a 3 GB RAM emulator. Verify area selection, category changes that recompute the center dot and alternatives, bilingual strings, fallback behavior, visualization and the invite round trip. Repeat on a real phone if one is available. |
-| Performance | On the 3 GB RAM emulator, verify both areas can load in at most 2 s, run a four-friend road search in at most 1 s, and keep engine memory at or below 150 MB. Record measured results and both asset sets' sizes. |
+| Performance | On the 3 GB RAM emulator, verify both areas can load in at most 2 s, run a four-friend road search in at most 1 s, and keep engine memory at or below 150 MB. Visualize search shows its first animated road within 5 s of the tap, including trace or route preparation, with peak app PSS below 1 GB. Record the time to the winner pulse without a limit. Record measured results and both asset sets' sizes. |
 
 Write tests first. Use JUnit 5 and `kotlin.test` for JVM tests and enforce at least 80% Kover
 coverage on logic in `engine` and `pipeline`. Once the Gradle build exists, run these commands from
