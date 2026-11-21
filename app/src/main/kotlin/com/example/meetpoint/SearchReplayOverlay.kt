@@ -9,42 +9,96 @@ import java.util.BitSet
 
 internal data class ReplayDisplay(val replay: Replay, val roads: RoadGraph)
 
+/** Each friend's fastest road path to the winner as edge IDs from [origins], or null when it is unreachable. */
+internal data class RouteDisplay(val paths: List<IntArray?>, val origins: List<Origin>, val roads: RoadGraph)
+
 internal sealed interface ReplayState {
     data object Off : ReplayState
     data object Loading : ReplayState
     data object Failed : ReplayState
-    data class Ready(val display: ReplayDisplay) : ReplayState
-    data class Finished(val routes: String?) : ReplayState
+
+    /**
+     * The map is animating [spread], the explored roads, or only the winner routes when it is null. Compared by
+     * identity so a late callback for an earlier playback is ignored.
+     */
+    class Playing(val spread: ReplayDisplay?) : ReplayState
 }
 
 internal const val REPLAY_BUCKETS = 30
+
+/**
+ * Searches that check more roads than this animate only the winner routes. Measured four-friend searches checked
+ * 56,167 roads in Bandung and 434,954 in Jabodetabek; six Jabodetabek friends checked 834,666.
+ */
+internal const val SPREAD_ROAD_LIMIT = 200_000L
+
+// None of these match the winner's primary blue (#1251FE light, #A8BFFF dark).
 internal val replayColors = listOf(
-    Color(0xFF1251FE), Color(0xFFC44500), Color(0xFF7B3FB2),
+    Color(0xFF8F6A00), Color(0xFFC44500), Color(0xFF7B3FB2),
     Color(0xFF00835A), Color(0xFFC12E67), Color(0xFF007D99),
 )
 
 /**
  * One GeoJSON FeatureCollection for every friend, or null when nothing was checked. Each feature holds one
- * friend's roads for one of [REPLAY_BUCKETS] time buckets, with `friend` and `t` properties.
+ * friend's roads for one of [REPLAY_BUCKETS] time buckets, with `friend` and `t` properties. A road is drawn
+ * once, in the color of the friend who checked it first.
  */
 internal fun buildReplayBuckets(display: ReplayDisplay, checkpoint: () -> Unit): String? {
     val events = display.replay.events
     if (events.isEmpty()) return null
-    val roads = display.roads
+    return buildBuckets(
+        display.roads, events.size, events.timeSecondsAt(events.lastIndex), checkpoint,
+        events::friendIndexAt, events::edgeIdAt, events::timeSecondsAt,
+    )
+}
+
+/**
+ * The winner routes in the [buildReplayBuckets] format, bucketed by when each friend starts each road, or null
+ * when no friend has a road to drive. A road shared by several routes keeps the friend who starts it first.
+ */
+internal fun buildRouteBuckets(routes: RouteDisplay, checkpoint: () -> Unit): String? {
+    val roads = routes.roads
+    val steps = routes.paths.flatMapIndexed { friend, path ->
+        checkpoint()
+        val seconds = when (routes.origins[friend].mode) {
+            TravelMode.CAR -> roads.carSeconds
+            TravelMode.MOTORBIKE -> roads.motorbikeSeconds
+            TravelMode.TRANSIT -> error("Routes require a road travel mode")
+        }
+        var time = 0L
+        path?.map { edge -> RouteStep(time, friend, edge).also { time += seconds[edge] } }.orEmpty()
+    }.sortedWith(compareBy(RouteStep::time, RouteStep::friend))
+    if (steps.isEmpty()) return null
+    return buildBuckets(
+        roads, steps.size, steps.last().time, checkpoint,
+        { steps[it].friend }, { steps[it].edge }, { steps[it].time },
+    )
+}
+
+private data class RouteStep(val time: Long, val friend: Int, val edge: Int)
+
+/** Groups [count] time-ordered road steps into per-friend, per-bucket MultiLineString features. */
+private inline fun buildBuckets(
+    roads: RoadGraph,
+    count: Int,
+    lastTime: Long,
+    checkpoint: () -> Unit,
+    friendAt: (Int) -> Int,
+    edgeAt: (Int) -> Int,
+    timeAt: (Int) -> Long,
+): String {
     val builders = mutableListOf<Array<StringBuilder?>>()
-    val drawn = mutableListOf<BitSet>()
-    val lastTime = events.timeSecondsAt(events.lastIndex)
-    for (index in events.indices) {
+    val drawn = BitSet(roads.edgeCount)
+    for (index in 0 until count) {
         if (index % 1024 == 0) checkpoint()
-        val friend = events.friendIndexAt(index)
-        val edge = events.edgeIdAt(index)
+        val friend = friendAt(index)
+        val edge = edgeAt(index)
         val source = sourceNode(roads.offsets, edge)
-        while (drawn.size <= friend) drawn.add(BitSet(roads.edgeCount))
         // A two-way road is two directed edges with the same points; draw it once, at its first check.
-        if (drawnReverse(roads, drawn[friend], edge, source)) continue
-        drawn[friend].set(edge)
+        if (drawn[edge] || drawnReverse(roads, drawn, edge, source)) continue
+        drawn.set(edge)
         val bucket = if (lastTime == 0L) 0 else
-            (events.timeSecondsAt(index).toDouble() / lastTime * (REPLAY_BUCKETS - 1)).toInt()
+            (timeAt(index).toDouble() / lastTime * (REPLAY_BUCKETS - 1)).toInt()
         while (builders.size <= friend) builders.add(arrayOfNulls(REPLAY_BUCKETS))
         val existing = builders[friend][bucket]
         val builder = existing ?: StringBuilder(
@@ -77,66 +131,6 @@ internal fun buildReplayBuckets(display: ReplayDisplay, checkpoint: () -> Unit):
         }
     }
     return collection.append("]}").toString()
-}
-
-internal fun buildWinningRoutes(display: ReplayDisplay, origins: List<Origin>, checkpoint: () -> Unit): String? {
-    val winner = display.replay.result.venues.firstOrNull() ?: return null
-    if (origins.isEmpty()) return null
-    val roads = display.roads
-    val events = display.replay.events
-    val nodes = IntArray(origins.size) { winner.venue.node }
-    val costs = winner.perFriendCosts.toLongArray()
-    val paths = List(origins.size) { mutableListOf<Int>() }
-    val modeCosts = origins.map { origin ->
-        when (origin.mode) {
-            TravelMode.CAR -> roads.carSeconds
-            TravelMode.MOTORBIKE -> roads.motorbikeSeconds
-            TravelMode.TRANSIT -> error("Replay requires a road travel mode")
-        }
-    }
-
-    // Positive road costs put each predecessor's settled event earlier in the trace.
-    var remaining = nodes.indices.count { nodes[it] != origins[it].node }
-    var index = events.lastIndex
-    while (remaining > 0 && index >= 0) {
-        if (index == events.lastIndex || index % 1024 == 0) checkpoint()
-        val friend = events.friendIndexAt(index)
-        val edge = events.edgeIdAt(index)
-        val time = events.timeSecondsAt(index--)
-        if (nodes[friend] == origins[friend].node || roads.targets[edge] != nodes[friend]) continue
-        val seconds = modeCosts[friend][edge]
-        if (seconds == RoadGraph.BLOCKED || time + seconds != costs[friend]) continue
-        paths[friend].add(edge)
-        nodes[friend] = sourceNode(roads.offsets, edge)
-        costs[friend] = time
-        if (nodes[friend] == origins[friend].node) remaining--
-    }
-    check(remaining == 0) { "Winning route is missing from the replay trace" }
-    if (paths.all { it.isEmpty() }) return null
-
-    return buildString {
-        append("{\"type\":\"FeatureCollection\",\"features\":[")
-        var first = true
-        paths.forEachIndexed { friend, path ->
-            if (path.isEmpty()) return@forEachIndexed
-            checkpoint()
-            if (!first) append(',')
-            first = false
-            append("{\"type\":\"Feature\",\"properties\":{\"friend\":$friend},")
-            append("\"geometry\":{\"type\":\"LineString\",\"coordinates\":[")
-            val start = origins[friend].node
-            appendCoordinate(roads.longitudes[start], roads.latitudes[start])
-            for (edge in path.asReversed()) {
-                for (point in roads.geometryOffsets[edge] until roads.geometryOffsets[edge + 1]) {
-                    append(',').appendCoordinate(roads.geometryLongitudes[point], roads.geometryLatitudes[point])
-                }
-                val target = roads.targets[edge]
-                append(',').appendCoordinate(roads.longitudes[target], roads.latitudes[target])
-            }
-            append("]}}")
-        }
-        append("]}")
-    }
 }
 
 private fun StringBuilder.appendCoordinate(longitude: Int, latitude: Int) {

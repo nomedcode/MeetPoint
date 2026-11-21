@@ -22,6 +22,7 @@ import com.example.meetpoint.engine.data.Venue
 import com.example.meetpoint.engine.data.VenueCategory
 import com.example.meetpoint.engine.search.FairSearch
 import com.example.meetpoint.engine.search.Origin
+import com.example.meetpoint.engine.search.Routes
 import com.example.meetpoint.engine.search.SearchReplay
 import com.example.meetpoint.engine.search.PlaceSearch
 import com.example.meetpoint.engine.search.TravelMode
@@ -88,6 +89,14 @@ internal class AppContainer(private val context: Context) : MeetupDataSource {
 
     override suspend fun replay(city: City, friends: List<Origin>, categories: Set<VenueCategory>): ReplayDisplay =
         replayAtCheckpoint(city, friends, categories) {}
+
+    override suspend fun routes(city: City, friends: List<Origin>, venue: Venue): RouteDisplay {
+        val requestContext = currentCoroutineContext()
+        return withCity(city) { loaded ->
+            val paths = Routes.fastest(loaded.data, friends, venue.node) { requestContext.ensureActive() }
+            RouteDisplay(paths, friends, loaded.data.roads)
+        }
+    }
 
     internal suspend fun replayAtCheckpoint(
         city: City,

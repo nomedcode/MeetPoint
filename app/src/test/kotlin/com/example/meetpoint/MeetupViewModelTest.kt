@@ -1,5 +1,6 @@
 package com.example.meetpoint
 
+import androidx.compose.ui.graphics.Color
 import com.example.meetpoint.engine.data.City
 import com.example.meetpoint.engine.data.CityData
 import com.example.meetpoint.engine.data.PointE6
@@ -42,21 +43,88 @@ class MeetupViewModelTest {
     private val station = StartPoint("Stasiun Bandung", bandung)
 
     @Test
-    fun replayCancellationIgnoresLateResultsAndKeepsVenues() = scenario { model, source ->
+    fun compareVenuesShowsWinnerRoutesWithoutPlayback() = scenario { model, source ->
+        addTwo(model)
+        source.rankResult = SearchResult(listOf(ranked(1), ranked(2)), 3, true)
+        val routes = routeDisplay()
+        source.routeResult = routes
+        model.showResults()
+        advanceUntilIdle()
+        assertTrue(model.results.routes === routes)
+        assertEquals(listOf(1L), source.routeVenues.map { it.id })
+        assertIs<ReplayState.Off>(model.results.replay)
+        assertEquals(0, source.replayCalls)
+        model.selectVenue(2)
+        advanceUntilIdle()
+        assertTrue(model.results.routes === routes)
+        assertEquals(listOf(1L), source.routeVenues.map { it.id })
+    }
+
+    @Test
+    fun visualizeIgnoresTapsWhileBusyAndCanReplay() = scenario { model, source ->
         addTwo(model)
         source.rankResult = SearchResult(listOf(ranked(1)), 3, true)
         model.showResults()
         advanceUntilIdle()
         source.deferReplay = true
-        model.setVisualize(true)
+        model.visualize()
         runCurrent()
         assertIs<ReplayState.Loading>(model.results.replay)
-        val old = source.pendingReplays.single()
-        model.setVisualize(false)
-        old.resume(replayDisplay())
+        model.visualize()
+        runCurrent()
+        assertEquals(1, source.pendingReplays.size)
+        source.pendingReplays.single().resume(replayDisplay())
         advanceUntilIdle()
+        val first = assertIs<ReplayState.Playing>(model.results.replay)
+        model.visualize()
+        runCurrent()
+        assertTrue(model.results.replay === first)
+        model.replayFinished(first)
         assertIs<ReplayState.Off>(model.results.replay)
+        model.visualize()
+        runCurrent()
+        assertEquals(2, source.pendingReplays.size)
+        assertEquals(1, source.routeVenues.size)
+    }
+
+    @Test
+    fun largeSearchAnimatesRoutesWithoutRecordingTheTrace() = scenario { model, source ->
+        addTwo(model)
+        source.rankResult = SearchResult(listOf(ranked(1)), SPREAD_ROAD_LIMIT + 1, true)
+        model.showResults()
+        advanceUntilIdle()
+        model.visualize()
+        advanceUntilIdle()
+        assertNull(assertIs<ReplayState.Playing>(model.results.replay).spread)
+        assertEquals(0, source.replayCalls)
+        assertEquals(SPREAD_ROAD_LIMIT + 1, model.results.checkedRoads)
+
+        source.rankResult = SearchResult(listOf(ranked(1)), SPREAD_ROAD_LIMIT, true)
+        source.replayResult = replayDisplay()
+        model.setCategory(VenueCategory.CAFE)
+        advanceUntilIdle()
+        model.visualize()
+        advanceUntilIdle()
+        assertTrue(assertIs<ReplayState.Playing>(model.results.replay).spread === source.replayResult)
+    }
+
+    @Test
+    fun routeFailureKeepsResultsAndVisualizeRetries() = scenario { model, source ->
+        addTwo(model)
+        source.rankResult = SearchResult(listOf(ranked(1)), 3, true)
+        source.routeFailures = 2
+        model.showResults()
+        advanceUntilIdle()
+        assertNull(model.results.routes)
         assertEquals(1L, model.results.venues.single().venue.id)
+        source.replayResult = replayDisplay()
+        model.visualize()
+        advanceUntilIdle()
+        assertIs<ReplayState.Failed>(model.results.replay)
+        model.visualize()
+        advanceUntilIdle()
+        assertIs<ReplayState.Playing>(model.results.replay)
+        assertTrue(model.results.routes === source.routeResult)
     }
 
     @Test
@@ -66,7 +134,7 @@ class MeetupViewModelTest {
         model.showResults()
         advanceUntilIdle()
         source.deferReplay = true
-        model.setVisualize(true)
+        model.visualize()
         runCurrent()
         val old = source.pendingReplays.single()
         model.setCategory(VenueCategory.CAFE)
@@ -74,7 +142,7 @@ class MeetupViewModelTest {
         old.resume(replayDisplay())
         advanceUntilIdle()
         assertIs<ReplayState.Off>(model.results.replay)
-        model.setVisualize(true)
+        model.visualize()
         runCurrent()
         val second = source.pendingReplays.last()
         model.back()
@@ -90,29 +158,70 @@ class MeetupViewModelTest {
         model.showResults()
         advanceUntilIdle()
         source.deferReplay = true
-        model.setVisualize(true)
+        model.visualize()
         runCurrent()
         model.selectVenue(2)
         source.pendingReplays.single().resume(replayDisplay())
         advanceUntilIdle()
         assertEquals(2L, model.results.selectedId)
-        assertIs<ReplayState.Ready>(model.results.replay)
+        assertIs<ReplayState.Playing>(model.results.replay)
     }
 
     @Test
-    fun replayOutOfMemoryShowsFailureAndKeepsResults() = scenario { model, source ->
+    fun replayOutOfMemoryFallsBackToAnimatingRoutes() = scenario { model, source ->
         addTwo(model)
         source.rankResult = SearchResult(listOf(ranked(1)), 3, true)
         model.showResults()
         advanceUntilIdle()
         source.deferReplay = true
-        model.setVisualize(true)
+        model.visualize()
         runCurrent()
         source.pendingReplays.single().resumeWithException(OutOfMemoryError("trace"))
         advanceUntilIdle()
-        assertIs<ReplayState.Failed>(model.results.replay)
+        assertNull(assertIs<ReplayState.Playing>(model.results.replay).spread)
         assertEquals(2, model.results.friends.size)
         assertEquals(1L, model.results.venues.single().venue.id)
+    }
+
+    @Test
+    fun visualizeKeepsRoutesItFoundWhenTheReplayFails() = scenario { model, source ->
+        addTwo(model)
+        source.rankResult = SearchResult(listOf(ranked(1)), 3, true)
+        source.deferRoutes = true
+        model.showResults()
+        runCurrent()
+        val lookup = source.pendingRoutes.single()
+        source.deferRoutes = false
+        source.replayFailures = 1
+        source.replayResult = replayDisplay()
+        model.visualize()
+        advanceUntilIdle()
+        lookup.resume(routeDisplay())
+        advanceUntilIdle()
+        assertIs<ReplayState.Failed>(model.results.replay)
+        assertTrue(model.results.routes === source.routeResult)
+        assertEquals(2, source.routeVenues.size)
+        model.visualize()
+        advanceUntilIdle()
+        assertIs<ReplayState.Playing>(model.results.replay)
+        assertEquals(2, source.routeVenues.size)
+    }
+
+    @Test
+    fun staleRouteLookupIsIgnoredAfterCategoryChange() = scenario { model, source ->
+        addTwo(model)
+        source.rankResult = SearchResult(listOf(ranked(1)), 3, true)
+        source.deferRoutes = true
+        model.showResults()
+        runCurrent()
+        val old = source.pendingRoutes.single()
+        model.setCategory(VenueCategory.CAFE)
+        runCurrent()
+        val current = routeDisplay()
+        source.pendingRoutes.last().resume(current)
+        old.resume(routeDisplay())
+        advanceUntilIdle()
+        assertTrue(model.results.routes === current)
     }
 
     @Test
@@ -121,79 +230,79 @@ class MeetupViewModelTest {
         source.rankResult = SearchResult(listOf(ranked(1)), 3, true)
         model.showResults()
         advanceUntilIdle()
-        val shown = replayDisplay()
-        model.replayFailed(shown)
+        model.replayFailed(ReplayState.Playing(null))
         assertIs<ReplayState.Off>(model.results.replay)
-        source.replayResult = shown
-        model.setVisualize(true)
+        source.replayResult = replayDisplay()
+        model.visualize()
         advanceUntilIdle()
-        model.replayFailed(replayDisplay())
-        assertIs<ReplayState.Ready>(model.results.replay)
+        val shown = assertIs<ReplayState.Playing>(model.results.replay)
+        model.replayFailed(ReplayState.Playing(shown.spread))
+        assertTrue(model.results.replay === shown)
         model.replayFailed(shown)
         assertIs<ReplayState.Failed>(model.results.replay)
-        model.setVisualize(false)
-        assertIs<ReplayState.Off>(model.results.replay)
     }
 
     @Test
-    fun replayFinishReplacesTheTraceAndIgnoresLateCallbacks() = scenario { model, source ->
+    fun replayFinishKeepsRoutesAndIgnoresLateCallbacks() = scenario { model, source ->
         addTwo(model)
         source.rankResult = SearchResult(listOf(ranked(1), ranked(2)), 3, true)
         model.showResults()
         advanceUntilIdle()
-        val old = replayDisplay()
-        val shown = replayDisplay()
-        source.replayResult = shown
-        model.setVisualize(true)
+        val routes = model.results.routes
+        source.replayResult = replayDisplay()
+        model.visualize()
         advanceUntilIdle()
         model.selectVenue(2)
+        val shown = assertIs<ReplayState.Playing>(model.results.replay)
 
-        model.replayFinished(old, "stale")
-        assertEquals(ReplayState.Ready(shown), model.results.replay)
-        model.replayFinished(shown, "winning routes")
+        model.replayFinished(ReplayState.Playing(shown.spread))
+        assertTrue(model.results.replay === shown)
+        model.replayFinished(shown)
         model.replayFailed(shown)
-        model.replayFinished(shown, null)
-        assertEquals(ReplayState.Finished("winning routes"), model.results.replay)
-        assertEquals(2L, model.results.selectedId)
-
-        model.setVisualize(false)
-        model.replayFinished(shown, "stale")
         assertIs<ReplayState.Off>(model.results.replay)
+        assertEquals(2L, model.results.selectedId)
+        assertTrue(model.results.routes === routes)
     }
 
     @Test
-    fun winningRoutesFollowTheFastestDirectedRoadsForEachMode() {
+    fun routeLinesKeepTheFirstFriendOnSharedRoads() {
+        // Edges: 0 = 0→1, 1 = 1→3 (one interior point), 2 = 2→1. Friend 0 reaches node 1 sooner.
         val graph = RoadGraph(
             intArrayOf(-6_900_000, -6_901_000, -6_902_000, -6_903_000),
             intArrayOf(107_600_000, 107_601_000, 107_602_000, 107_603_000),
-            intArrayOf(0, 3, 4, 5, 5), intArrayOf(1, 2, 3, 3, 3), intArrayOf(100, 100, 10, 100, 100),
-            intArrayOf(1, 8, 7, 1, 1), intArrayOf(-1, 1, 6, -1, 1), intArrayOf(1, 1, 1, 1, 1),
-            intArrayOf(0, 1, 1, 1, 1, 1), intArrayOf(-6_900_500), intArrayOf(107_600_500),
+            intArrayOf(0, 1, 2, 3, 3), intArrayOf(1, 3, 1), IntArray(3) { 100 },
+            intArrayOf(1, 3, 5), intArrayOf(1, 3, 5), IntArray(3) { 1 },
+            intArrayOf(0, 0, 1, 1), intArrayOf(-6_901_500), intArrayOf(107_601_500),
         )
-        val city = CityData(City.BANDUNG, graph, listOf(Venue(1, "Cafe", VenueCategory.CAFE, bandung, 3)), emptyList())
-        val origins = listOf(Origin(0, TravelMode.CAR), Origin(0, TravelMode.MOTORBIKE), Origin(3, TravelMode.CAR))
-        val replay = SearchReplay.record(city, origins, setOf(VenueCategory.CAFE))
-        val display = ReplayDisplay(replay, graph)
-        val routes = assertNotNull(buildWinningRoutes(display, origins) {})
-        val features = JsonParser.parseString(routes).asJsonObject.getAsJsonArray("features").associate {
+        val routes = RouteDisplay(
+            listOf(intArrayOf(0, 1), intArrayOf(2, 1), intArrayOf(), null),
+            listOf(Origin(0, TravelMode.CAR), Origin(2, TravelMode.MOTORBIKE), Origin(1, TravelMode.CAR), Origin(0, TravelMode.CAR)),
+            graph,
+        )
+        val geoJson = assertNotNull(buildRouteBuckets(routes) {})
+        val lines = JsonParser.parseString(geoJson).asJsonObject.getAsJsonArray("features").flatMap {
             val feature = it.asJsonObject
-            val geometry = feature.getAsJsonObject("geometry")
-            assertEquals("LineString", geometry["type"].asString)
-            feature.getAsJsonObject("properties")["friend"].asInt to geometry["coordinates"].toString()
-        }
-        assertEquals(2, routes.split("LineString").size - 1)
+            val friend = feature.getAsJsonObject("properties")["friend"].asInt
+            assertTrue(feature.getAsJsonObject("properties")["t"].asInt in 0 until REPLAY_BUCKETS)
+            feature.getAsJsonObject("geometry").getAsJsonArray("coordinates").map { line -> friend to line.toString() }
+        }.toSet()
         assertEquals(
-            mapOf(
-                0 to "[[107.6,-6.9],[107.6005,-6.9005],[107.601,-6.901],[107.603,-6.903]]",
-                1 to "[[107.6,-6.9],[107.602,-6.902],[107.603,-6.903]]",
+            setOf(
+                0 to "[[107.6,-6.9],[107.601,-6.901]]",
+                0 to "[[107.601,-6.901],[107.6015,-6.9015],[107.603,-6.903]]",
+                1 to "[[107.602,-6.902],[107.601,-6.901]]",
             ),
-            features,
+            lines,
         )
-        assertFailsWith<InterruptedException> { buildWinningRoutes(display, origins) { throw InterruptedException() } }
-        val stationary = listOf(origins.last())
-        val stationaryReplay = SearchReplay.record(city, stationary, setOf(VenueCategory.CAFE))
-        assertNull(buildWinningRoutes(ReplayDisplay(stationaryReplay, graph), stationary) {})
-        assertNull(buildWinningRoutes(replayDisplay(), emptyList()) {})
+        assertNull(buildRouteBuckets(RouteDisplay(listOf(intArrayOf(), null), routes.origins.take(2), graph)) {})
+        assertFailsWith<InterruptedException> { buildRouteBuckets(routes) { throw InterruptedException() } }
+    }
+
+    @Test
+    fun friendColorsDifferFromTheWinnerInBothThemes() {
+        assertEquals(6, replayColors.toSet().size)
+        assertFalse(Color(0xFF1251FE) in replayColors)
+        assertFalse(Color(0xFFA8BFFF) in replayColors)
     }
 
     @Test
@@ -214,7 +323,7 @@ class MeetupViewModelTest {
     }
 
     @Test
-    fun replayGeometryDrawsEachRoadOncePerFriend() {
+    fun replayGeometryDrawsSharedRoadsOnceInTheFirstFriendsColor() {
         val graph = RoadGraph(
             intArrayOf(-6_900_000, -6_901_000), intArrayOf(107_600_000, 107_601_000),
             intArrayOf(0, 2, 3), intArrayOf(1, 1, 0), intArrayOf(100, 100, 100),
@@ -230,11 +339,12 @@ class MeetupViewModelTest {
             val properties = it.asJsonObject.getAsJsonObject("properties")
             properties["friend"].asInt to properties["t"].asInt
         }
-        assertEquals(setOf(0, 1), keys.map { it.first }.toSet())
+        // Friend 1 checks the same roads at the same time, after friend 0, so friend 0's color stays.
+        assertEquals(setOf(0), keys.map { it.first }.toSet())
         assertTrue(keys.all { it.second in 0 until REPLAY_BUCKETS })
         assertEquals(keys.size, keys.toSet().size)
-        assertEquals(2, geometry.split("[107.6,-6.9],[107.6005,-6.9005],[107.601,-6.901]").size - 1)
-        assertEquals(2, geometry.split("[107.6,-6.9],[107.6002,-6.9008],[107.601,-6.901]").size - 1)
+        assertEquals(1, geometry.split("[107.6,-6.9],[107.6005,-6.9005],[107.601,-6.901]").size - 1)
+        assertEquals(1, geometry.split("[107.6,-6.9],[107.6002,-6.9008],[107.601,-6.901]").size - 1)
         assertFalse("[107.601,-6.901],[107.6005,-6.9005],[107.6,-6.9]" in geometry)
     }
 
@@ -577,10 +687,9 @@ class MeetupViewModelTest {
         assertFalse(model.results.busy)
         assertTrue(model.results.venueStreets.isEmpty())
 
-        model.setVisualize(true)
+        model.visualize()
         runCurrent()
-        val ready = assertIs<ReplayState.Ready>(model.results.replay)
-        model.replayFinished(ready.display, "routes")
+        val playing = assertIs<ReplayState.Playing>(model.results.replay)
         source.pendingStreets.getValue(1L).single().resume(null)
         runCurrent()
         source.pendingStreets.getValue(2L).single().resumeWithException(IOException())
@@ -590,7 +699,7 @@ class MeetupViewModelTest {
         source.pendingStreets.getValue(4L).single().resume("Jalan Braga")
         advanceUntilIdle()
         assertEquals(mapOf(4L to "Jalan Braga"), model.results.venueStreets)
-        assertEquals(ReplayState.Finished("routes"), model.results.replay)
+        assertTrue(model.results.replay === playing)
         assertEquals(venues.map { it.venue }, source.streetVenues)
     }
 
@@ -661,6 +770,8 @@ class MeetupViewModelTest {
         return ReplayDisplay(SearchReplay.record(city, emptyList(), emptySet()), graph)
     }
 
+    private fun routeDisplay() = RouteDisplay(emptyList(), emptyList(), roads())
+
     private fun scenario(block: suspend TestScope.(MeetupViewModel, FakeData) -> Unit) = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
@@ -686,6 +797,16 @@ class MeetupViewModelTest {
         var deferReplay = false
         var deferStreets = false
         var replayResult: ReplayDisplay? = null
+        var replayCalls = 0
+        var routeResult = RouteDisplay(emptyList(), emptyList(), RoadGraph(
+            intArrayOf(0), intArrayOf(0), intArrayOf(0, 0), intArrayOf(), intArrayOf(), intArrayOf(), intArrayOf(),
+            intArrayOf(), intArrayOf(0), intArrayOf(), intArrayOf(),
+        ))
+        var routeFailures = 0
+        var replayFailures = 0
+        var deferRoutes = false
+        val pendingRoutes = mutableListOf<Continuation<RouteDisplay>>()
+        val routeVenues = mutableListOf<Venue>()
         var rankFailures = 0
         var rankResult = SearchResult(emptyList(), 0, false)
         val categories = mutableListOf<Set<VenueCategory>>()
@@ -712,8 +833,22 @@ class MeetupViewModelTest {
             }
             return if (deferRanks) suspendCoroutine { pendingRanks.add(it) } else rankResult
         }
-        override suspend fun replay(city: City, friends: List<Origin>, categories: Set<VenueCategory>): ReplayDisplay =
-            if (deferReplay) suspendCoroutine { pendingReplays.add(it) } else checkNotNull(replayResult)
+        override suspend fun replay(city: City, friends: List<Origin>, categories: Set<VenueCategory>): ReplayDisplay {
+            replayCalls++
+            if (replayFailures > 0) {
+                replayFailures--
+                error("replay failed")
+            }
+            return if (deferReplay) suspendCoroutine { pendingReplays.add(it) } else checkNotNull(replayResult)
+        }
+        override suspend fun routes(city: City, friends: List<Origin>, venue: Venue): RouteDisplay {
+            routeVenues.add(venue)
+            if (routeFailures > 0) {
+                routeFailures--
+                error("routes failed")
+            }
+            return if (deferRoutes) suspendCoroutine { pendingRoutes.add(it) } else routeResult
+        }
         override suspend fun venueStreet(venue: Venue): String? =
             if (deferStreets) {
                 streetVenues.add(venue)

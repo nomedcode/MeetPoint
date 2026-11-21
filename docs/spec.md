@@ -76,10 +76,12 @@ The organizer selects Bandung or Jabodetabek on Home before opening **Add a Frie
 map above the form. The form collects the friend's name and shows the selected starting point.
 Searching places, tapping the map and using current location all update that same point. The
 organizer then chooses the friend's travel mode and adds them to the Friends list. The Friends and
-Results maps mark each starting point with that friend's replay color. At M3 the list also offers
+Results maps mark each starting point with that friend's replay color and show the friend's name
+above it. No friend color matches the winner's center dot. At M3 the list also offers
 **Invite via WhatsApp**.
 
-**Compare Venues** opens a full-screen map fitted to the friend starts and the winning venue. The
+**Compare Venues** opens a full-screen map fitted to the friend starts and the winning venue. Draw
+each friend's fastest route to the winner without animation as soon as it is found. The
 collapsed bar and each card show the venue name, with the street beneath it when available. Android
 Geocoder receives only the ranked public venue coordinates for these street lookups. Ranking,
 directions and replay are usable while the lookups run. Missing streets are omitted, and changing
@@ -93,12 +95,17 @@ the selected venue with the group.
 Use the map and panel structure as a layout reference for the Material 3 screens.
 [Wannathis Taxi App UI Kit preview](https://taxi-kit.wannathis.one/preview)
 
-At M2, the **Visualize search** toggle on the Results map starts replay on demand. Show loading and
-failure messages beside the toggle. Reveal about 30 time buckets in order at the user's current zoom,
-preserving short road segments at wide zoom. Show the friend-color legend during playback and
-while routes remain visible. Pulse the winner when playback finishes, clear the explored roads and
-keep each friend's fastest route to the winner visible while the toggle is on. The routes use the
-same colors as the start markers. Keep the comparison counts internal.
+At M2, the **Visualize search** button on the Results map plays the search once per tap. It is a
+plain button that keeps one size and label; it is disabled while a playback loads or runs and
+can be tapped again afterwards. Show loading and failure messages in a separate note below the
+button. When the search checked at most 200,000 roads, reveal about 30 time buckets of the
+explored roads in order at the user's current zoom, preserving short road segments at wide zoom.
+Larger searches animate only each friend's route to the winner, bucketed by when the friend
+starts each road. A road shared by several friends keeps the color of the friend who reached it
+first, in both animations and in the static routes. Hide the static routes during playback, pulse
+the winner when playback finishes, clear the animated roads and show the static routes again. The
+routes use the same colors as the start markers. There is no friend-color legend; the names on
+the map identify each friend. Keep the comparison counts internal.
 
 Localize the UI through string resources. Show **© OpenStreetMap contributors** for ODbL 1.0 data and
 the required OpenFreeMap attribution on the maps.

@@ -123,7 +123,7 @@ object SearchReplay {
         return checked
     }
 
-    private class NodeHeap {
+    internal class NodeHeap {
         private var costs = LongArray(1_024)
         private var nodes = IntArray(1_024)
         private var size = 0

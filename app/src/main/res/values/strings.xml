@@ -30,7 +30,7 @@
     <string name="hide_venues">Hide venues</string>
     <string name="visualize_search">Visualize search</string>
     <string name="preparing_replay">Preparing search replay</string>
-    <string name="replay_failed">Could not prepare replay. Turn it off and try again.</string>
+    <string name="replay_failed">Could not prepare replay. Tap Visualize search to try again.</string>
     <string name="venue_category">Venue category</string>
     <string name="all_categories">All categories</string>
     <string name="category_mall">Mall</string>

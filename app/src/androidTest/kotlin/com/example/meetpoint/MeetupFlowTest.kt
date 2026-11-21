@@ -56,6 +56,7 @@ import com.example.meetpoint.engine.data.Venue
 import com.example.meetpoint.engine.data.VenueCategory
 import com.example.meetpoint.engine.search.Origin
 import com.example.meetpoint.engine.search.RankedVenue
+import com.example.meetpoint.engine.search.Routes
 import com.example.meetpoint.engine.search.SearchResult
 import com.example.meetpoint.engine.search.SearchReplay
 import com.example.meetpoint.engine.search.TravelMode
@@ -160,7 +161,12 @@ class MeetupFlowTest {
     }
 
     @Test
-    fun wideMapRevealsShortRoadsBeforeRetainingTheWinningRoute() {
+    fun wideMapRevealsShortRoadsBeforeShowingTheWinningRoute() = revealAtWideZoom(spread = true)
+
+    @Test
+    fun largeSearchAnimatesOnlyTheWinningRouteAtWideZoom() = revealAtWideZoom(spread = false)
+
+    private fun revealAtWideZoom(spread: Boolean) {
         val edges = 60
         val latitude = -6_900_000
         val west = 107_600_000
@@ -177,8 +183,8 @@ class MeetupFlowTest {
         val city = CityData(City.BANDUNG, graph, listOf(venue), emptyList())
         val origin = Origin(0, TravelMode.CAR)
         val replay = SearchReplay.record(city, listOf(origin), setOf(VenueCategory.CAFE))
-        val visible = mutableStateOf<ReplayDisplay?>(null)
-        val routes = mutableStateOf<String?>(null)
+        val routes = RouteDisplay(Routes.fastest(city, listOf(origin), edges), listOf(origin), graph)
+        val playback = mutableStateOf<ReplayState.Playing?>(null)
         val root = AtomicReference<View>()
         val map = AtomicReference<MapLibreMap>()
         compose.setContent {
@@ -187,14 +193,11 @@ class MeetupFlowTest {
             MeetPointTheme {
                 MeetupMap(
                     MapScene(
-                        City.BANDUNG, venues = listOf(venue), replay = visible.value, winningRoutes = routes.value,
+                        City.BANDUNG, venues = listOf(venue), playback = playback.value, routes = routes,
                         friends = listOf(MeetupFriend("Dewi", StartPoint(null, graph.point(0)), origin)),
                     ), {}, {},
                     styleUrl = "",
-                    onReplayFinished = { _, geoJson ->
-                        visible.value = null
-                        routes.value = geoJson
-                    },
+                    onReplayFinished = { if (playback.value === it) playback.value = null },
                 )
             }
         }
@@ -202,15 +205,20 @@ class MeetupFlowTest {
             compose.runOnUiThread { findMap(root.get())?.getMapAsync { map.set(it) } }
             map.get() != null
         }
+        // The route is drawn as soon as the style is ready, without any replay layers.
         compose.waitUntil(15_000) {
-            var ready = false
-            compose.runOnUiThread { ready = map.get().style != null }
-            ready
+            var drawn = false
+            compose.runOnUiThread {
+                val style = map.get().style ?: return@runOnUiThread
+                assertTrue(replayLayerIds().none { style.getLayer(it) != null })
+                drawn = style.getLayer(WINNING_ROUTES_LAYER) != null
+            }
+            drawn
         }
         val renderedBuckets = mutableSetOf<Int>()
         compose.runOnUiThread {
             map.get().moveCamera(CameraUpdateFactory.newLatLngZoom(center, wideZoom))
-            visible.value = ReplayDisplay(replay, graph)
+            playback.value = ReplayState.Playing(if (spread) ReplayDisplay(replay, graph) else null)
         }
         compose.waitUntil(30_000) {
             var routesOnly = false
@@ -220,13 +228,14 @@ class MeetupFlowTest {
                 val point = loaded.projection.toScreenLocation(center)
                 val extent = RectF(point.x - 30, point.y - 10, point.x + 30, point.y + 10)
                 val layers = replayLayerIds().filter { style.getLayer(it) != null }
-                if (layers.isNotEmpty() && style.getLayer(WINNING_ROUTES_LAYER) == null) {
+                if (layers.isNotEmpty()) {
+                    assertNull("Static routes stay hidden during playback", style.getLayer(WINNING_ROUTES_LAYER))
                     assertEquals(wideZoom, loaded.cameraPosition.zoom, 0.01)
                     loaded.queryRenderedFeatures(extent, *layers.toTypedArray()).forEach {
                         renderedBuckets.add(it.getNumberProperty("t").toInt())
                     }
                 }
-                routesOnly = style.getSource(REPLAY_SOURCE) == null && layers.isEmpty() &&
+                routesOnly = renderedBuckets.isNotEmpty() && style.getSource(REPLAY_SOURCE) == null && layers.isEmpty() &&
                     loaded.queryRenderedFeatures(extent, WINNING_ROUTES_LAYER).any {
                         it.getNumberProperty("friend").toInt() == 0
                     }
@@ -235,11 +244,39 @@ class MeetupFlowTest {
         }
         assertTrue("Expected multiple rendered replay buckets before the final route, got $renderedBuckets", renderedBuckets.size > 1)
         compose.runOnUiThread { assertEquals(wideZoom, map.get().cameraPosition.zoom, 0.01) }
-        compose.runOnIdle { routes.value = null }
-        compose.waitUntil(5_000) {
-            var removed = false
-            compose.runOnUiThread { removed = map.get().style?.getLayer(WINNING_ROUTES_LAYER) == null }
-            removed
+    }
+
+    @Test
+    fun friendNamesSitAboveTheirDotsOnTheRealMap() {
+        val start = PointE6(-6_900_000, 107_600_000)
+        val friends = listOf("Dewi", "Rafi").mapIndexed { index, name ->
+            val point = start.copy(longitude = start.longitude + index * 3_000)
+            MeetupFriend(name, StartPoint(null, point), Origin(0, TravelMode.CAR))
+        }
+        val root = AtomicReference<View>()
+        val map = AtomicReference<MapLibreMap>()
+        compose.setContent {
+            val host = LocalView.current
+            SideEffect { root.set(host.rootView) }
+            MeetPointTheme { MeetupMap(MapScene(City.BANDUNG, friends = friends), {}, {}) }
+        }
+        compose.waitUntil(20_000) {
+            compose.runOnUiThread { findMap(root.get())?.getMapAsync { map.set(it) } }
+            map.get() != null
+        }
+        compose.waitUntil(30_000) {
+            var labelled = false
+            compose.runOnUiThread {
+                val loaded = map.get()
+                if (loaded.style?.getLayer(FRIEND_NAMES_LAYER) == null) return@runOnUiThread
+                loaded.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(-6.9, 107.6015), 14.0))
+                val view = findMap(root.get())!!
+                val names = loaded.queryRenderedFeatures(
+                    RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()), FRIEND_NAMES_LAYER,
+                ).map { it.getStringProperty("name") }.toSet()
+                labelled = names == setOf("Dewi", "Rafi")
+            }
+            labelled
         }
     }
 
@@ -253,18 +290,19 @@ class MeetupFlowTest {
         val venue = Venue(1, "Cafe", VenueCategory.CAFE, PointE6(-6_900_000, 107_601_000), 1)
         val city = CityData(City.BANDUNG, graph, listOf(venue), emptyList())
         val display = ReplayDisplay(SearchReplay.record(city, listOf(Origin(0, TravelMode.CAR)), setOf(VenueCategory.CAFE)), graph)
-        val failed = AtomicReference<ReplayDisplay>()
+        val playing = ReplayState.Playing(display)
+        val failed = AtomicReference<ReplayState.Playing>()
         compose.setContent {
             MeetPointTheme {
                 MeetupMap(
-                    MapScene(City.BANDUNG, venues = listOf(venue), replay = display), {}, {},
+                    MapScene(City.BANDUNG, venues = listOf(venue), playback = playing), {}, {},
                     onReplayFailed = { failed.set(it) },
                     buildBuckets = { _, _ -> throw OutOfMemoryError("replay geometry") },
                 )
             }
         }
         compose.waitUntil(30_000) { failed.get() != null }
-        assertTrue(failed.get() === display)
+        assertTrue(failed.get() === playing)
         compose.onNodeWithTag("meetup-map").assertIsDisplayed()
     }
 
@@ -287,6 +325,13 @@ class MeetupFlowTest {
             val display = runBlocking {
                 withTimeout(60_000) { AppContainer(context).replay(City.JABODETABEK, origins, VenueCategory.entries.toSet()) }
             }
+            val winner = display.replay.result.venues.first().venue
+            val routes = runBlocking {
+                withTimeout(60_000) { AppContainer(context).routes(City.JABODETABEK, origins, winner) }
+            }
+            // A route that only repeats an earlier friend's roads keeps that friend's color, so it has no lines.
+            val routeFriends = Regex("\"friend\":(\\d+)").findAll(checkNotNull(buildRouteBuckets(routes) {}))
+                .map { it.groupValues[1].toInt() }.toSet()
             val root = AtomicReference<View>()
             val map = AtomicReference<MapLibreMap>()
             val geometryMs = AtomicLong(-1)
@@ -295,8 +340,7 @@ class MeetupFlowTest {
             val stagePss = LongArray(3)
             var clockAtFirstFrame = -2
             val started = SystemClock.elapsedRealtime()
-            val activeReplay = mutableStateOf<ReplayDisplay?>(display)
-            val routes = mutableStateOf<String?>(null)
+            val activeReplay = mutableStateOf<ReplayState.Playing?>(ReplayState.Playing(display))
             val friends = origins.mapIndexed { index, origin ->
                 MeetupFriend("Friend ${index + 1}", StartPoint(null, display.roads.point(origin.node)), origin)
             }
@@ -307,7 +351,7 @@ class MeetupFlowTest {
                     MeetupMap(
                         MapScene(
                             City.JABODETABEK, venues = display.replay.result.venues.map { it.venue },
-                            replay = activeReplay.value, winningRoutes = routes.value, friends = friends,
+                            playback = activeReplay.value, routes = routes, friends = friends,
                         ),
                         {}, {},
                         buildBuckets = { replay, checkpoint ->
@@ -317,10 +361,7 @@ class MeetupFlowTest {
                                 geometryAt.set(SystemClock.elapsedRealtime() - started)
                             }
                         },
-                        onReplayFinished = { _, geoJson ->
-                            activeReplay.value = null
-                            routes.value = geoJson
-                        },
+                        onReplayFinished = { activeReplay.value = null },
                     )
                 }
             }
@@ -363,7 +404,7 @@ class MeetupFlowTest {
                             val visibleFriends = loaded.queryRenderedFeatures(
                                 RectF(0f, 0f, view.width.toFloat(), view.height.toFloat()), WINNING_ROUTES_LAYER,
                             ).map { it.getNumberProperty("friend").toInt() }.toSet()
-                            rendered = visibleFriends == origins.indices.toSet() && style.getSource(REPLAY_SOURCE) == null
+                            rendered = visibleFriends == routeFriends && style.getSource(REPLAY_SOURCE) == null
                         }
                     }
                     rendered
@@ -414,7 +455,7 @@ class MeetupFlowTest {
     }
 
     @Test
-    fun visualizeStartsOffShowsColorLegendAndCanBeTurnedOff() {
+    fun visualizeButtonKeepsItsSizeShowsNoLegendAndCanReplay() {
         val source = FakeData()
         val replayGate = CompletableDeferred<Unit>()
         source.replayGate = replayGate
@@ -434,29 +475,34 @@ class MeetupFlowTest {
             }
             model.showResults()
         }
-        val toggle = compose.onNodeWithTag("visualize-toggle").assertIsDisplayed()
-        val toggleBounds = toggle.fetchSemanticsNode().boundsInRoot
+        val button = compose.onNodeWithTag("visualize-button").assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ToggleableState))
+        val idleBounds = button.fetchSemanticsNode().boundsInRoot
         val backBounds = compose.onNodeWithContentDescription(context.getString(R.string.back))
             .fetchSemanticsNode().boundsInRoot
-        assertTrue(backBounds.right <= toggleBounds.left)
-        assertTrue(toggleBounds.bottom <= top("results-panel-toggle"))
+        assertTrue(backBounds.right <= idleBounds.left)
+        assertTrue(idleBounds.bottom <= top("results-panel-toggle"))
+        compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.routes != null }
         compose.runOnIdle { assertTrue((model.state.value as MeetupState.Results).replay is ReplayState.Off) }
-        toggle.performClick()
+        button.performClick()
         compose.onNodeWithText(context.getString(R.string.preparing_replay)).assertIsDisplayed()
+        button.assertIsNotEnabled()
+        assertEquals(idleBounds, button.fetchSemanticsNode().boundsInRoot)
         replayGate.complete(Unit)
-        compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.replay is ReplayState.Ready }
-        compose.onNodeWithText("Dewi").assertIsDisplayed()
-        compose.onNodeWithText("Rafi").assertIsDisplayed()
+        compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.replay is ReplayState.Playing }
+        compose.onNodeWithText(context.getString(R.string.preparing_replay)).assertDoesNotExist()
+        compose.onNodeWithText("Dewi").assertDoesNotExist()
+        compose.onNodeWithText("Rafi").assertDoesNotExist()
+        assertEquals(idleBounds, button.fetchSemanticsNode().boundsInRoot)
         compose.runOnIdle {
-            val ready = (model.state.value as MeetupState.Results).replay as ReplayState.Ready
-            model.replayFinished(ready.display, "{}")
+            model.replayFinished((model.state.value as MeetupState.Results).replay as ReplayState.Playing)
         }
-        compose.onNodeWithText("Dewi").assertIsDisplayed()
         compose.onNode(hasText("All at once:", substring = true)).assertDoesNotExist()
         compose.onNode(hasText("One by one:", substring = true)).assertDoesNotExist()
-        toggle.performClick()
-        compose.runOnIdle { assertTrue((model.state.value as MeetupState.Results).replay is ReplayState.Off) }
-        compose.onNodeWithText("Dewi").assertDoesNotExist()
+        assertEquals(idleBounds, button.fetchSemanticsNode().boundsInRoot)
+        button.performClick()
+        compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.replay is ReplayState.Playing }
         compose.onNodeWithTag("results-panel-toggle").performClick()
         compose.onNodeWithTag("venue-5").assertIsDisplayed()
     }
@@ -614,7 +660,7 @@ class MeetupFlowTest {
         compose.onNodeWithTag("category-CAFE").performClick()
         compose.onNodeWithTag("venue-5").assertDoesNotExist()
         compose.onNodeWithTag("venue-2").assertIsSelected()
-        compose.onNodeWithTag("visualize-toggle").performClick()
+        compose.onNodeWithTag("visualize-button").performClick()
         compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.replay == ReplayState.Failed }
         compose.onNodeWithText(context.getString(R.string.replay_failed)).assertIsDisplayed()
         compose.onNodeWithTag("venue-2").assertIsSelected()
@@ -926,6 +972,14 @@ class MeetupFlowTest {
             )
             val data = CityData(city, roads, listOf(restaurant.venue, cafe.venue), emptyList())
             return ReplayDisplay(SearchReplay.record(data, friends, categories), roads)
+        }
+        override suspend fun routes(city: City, friends: List<Origin>, venue: Venue): RouteDisplay {
+            val roads = RoadGraph(
+                intArrayOf(start.latitude), intArrayOf(start.longitude), intArrayOf(0, 0),
+                intArrayOf(), intArrayOf(), intArrayOf(), intArrayOf(), intArrayOf(),
+                intArrayOf(0), intArrayOf(), intArrayOf(),
+            )
+            return RouteDisplay(friends.map { intArrayOf() }, friends, roads)
         }
     }
 }

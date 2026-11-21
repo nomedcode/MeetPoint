@@ -148,6 +148,22 @@ heap entries, and a maximum heap size of `H`, the search spends
 `O(kN + V + R + Q log(H + 1))` time before sorting completed venue buckets.
 The radius adds at most one great-circle comparison per candidate.
 
+### Winner routes and playback
+
+After ranking, `Routes.fastest` runs one Dijkstra search per friend, one friend at a
+time, from the friend's origin until the winner's snapped node is settled. It reuses
+one cost array and one predecessor-edge array of `N` entries, about 10 MB for
+Jabodetabek's road nodes, instead of adding a predecessor array per friend to the
+lockstep search (about 21 MB more for six friends, over the 150 MB engine budget).
+Each route's cost equals the friend's ETA for the winner. The app draws the routes
+without animation and buckets each road by the time the friend starts it.
+
+**Visualize search** replays the explored roads only when the ranking checked at most
+200,000 roads. Four-friend searches checked 56,167 roads in Bandung and 434,954 in
+Jabodetabek, and six Jabodetabek friends checked 834,666, so large searches animate
+only the routes and never record the trace. Both animations and the static routes draw
+each road once, in the color of the friend whose search reached it first.
+
 ### Jakarta reference check
 
 The reel identifies Halim by name. Use the Halim passenger terminal as the proxy

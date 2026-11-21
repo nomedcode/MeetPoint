@@ -23,8 +23,10 @@ kit's map-and-panel language. Dial: ENERGY 1 / RHYTHM 1 / MOTION 1.
   winner and the Show venues action.
 - Controls that sit on the map (the back button, the Friends area card) are white surfaces with
   a small shadow, so they stay readable over any map tile.
-- The Results map puts Visualize search at the upper right, beside Back. Playback status and the
-  friend-color legend sit below the switch, above attribution and the venue panel.
+- The Results map puts the Visualize search button at the upper right, beside Back. It is a white
+  map control with one fixed size and label; preparing and failure messages appear in a separate
+  note below it, above attribution and the venue panel. There is no color legend: each friend's
+  name sits above their start dot in theme text with a halo.
 - On screens with a primary action, its full-width button is pinned to the bottom of the panel,
   so it stays reachable while the panel content scrolls.
 - On Results, tap the bar or drag it upward to expand it. Tap Hide venues or drag the header down

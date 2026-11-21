@@ -12,6 +12,7 @@ import com.example.meetpoint.engine.search.SearchResult
 import com.example.meetpoint.engine.search.TravelMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +29,7 @@ internal interface MeetupDataSource {
     suspend fun rank(city: City, friends: List<Origin>, categories: Set<VenueCategory>): SearchResult
     suspend fun venueStreet(venue: Venue): String?
     suspend fun replay(city: City, friends: List<Origin>, categories: Set<VenueCategory>): ReplayDisplay
+    suspend fun routes(city: City, friends: List<Origin>, venue: Venue): RouteDisplay
 }
 
 internal enum class MeetupNotice {
@@ -69,6 +71,9 @@ internal sealed interface MeetupState {
         val notice: MeetupNotice? = null,
         val replay: ReplayState = ReplayState.Off,
         val venueStreets: Map<Long, String> = emptyMap(),
+        /** Every friend's fastest route to the winner, shown without animation once it is found. */
+        val routes: RouteDisplay? = null,
+        val checkedRoads: Long = 0,
     ) : MeetupState
 }
 
@@ -262,29 +267,45 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
         if (results.venues.any { it.venue.id == id }) current.value = results.copy(selectedId = id)
     }
 
-    fun setVisualize(enabled: Boolean) {
+    /**
+     * Plays the search once: the explored roads when the search was small enough to draw, otherwise only the
+     * winner routes. Ignored while a playback is loading or running.
+     */
+    fun visualize() {
         val results = current.value as? MeetupState.Results ?: return
-        if (!enabled) {
-            if (results.replay != ReplayState.Off) {
-                invalidateRequest()
-                current.value = results.copy(replay = ReplayState.Off)
-            }
-            return
-        }
-        if (results.busy || results.venues.isEmpty() || results.replay != ReplayState.Off) return
-        val loading = results.copy(replay = ReplayState.Loading)
-        current.value = loading
+        if (results.busy || results.venues.isEmpty()) return
+        if (results.replay != ReplayState.Off && results.replay != ReplayState.Failed) return
+        current.value = results.copy(replay = ReplayState.Loading)
+        val friends = results.friends.map { it.origin }
         val categories = results.category?.let(::setOf) ?: allCategories
+        val spread = results.checkedRoads <= SPREAD_ROAD_LIMIT
         launchRequest(
             work = {
-                try {
-                    source.replay(results.city, results.friends.map { it.origin }, categories)
+                val routes = results.routes ?: try {
+                    source.routes(results.city, friends, results.venues.first().venue)
                 } catch (error: OutOfMemoryError) {
-                    throw ReplayTooLarge(error)
+                    throw TooLarge(error)
+                }.also { found ->
+                    // Keep the routes even if the replay below fails.
+                    currentCoroutineContext().ensureActive()
+                    (current.value as? MeetupState.Results)?.let { current.value = it.copy(routes = found) }
                 }
+                // A trace too large for memory falls back to animating only the routes.
+                val display = if (spread) {
+                    try {
+                        source.replay(results.city, friends, categories)
+                    } catch (_: OutOfMemoryError) {
+                        null
+                    }
+                } else {
+                    null
+                }
+                routes to display
             },
-            result = { display ->
-                (current.value as? MeetupState.Results)?.let { current.value = it.copy(replay = ReplayState.Ready(display)) }
+            result = { (routes, display) ->
+                (current.value as? MeetupState.Results)?.let {
+                    current.value = it.copy(routes = routes, replay = ReplayState.Playing(display))
+                }
             },
             failed = {
                 (current.value as? MeetupState.Results)?.let { current.value = it.copy(replay = ReplayState.Failed) }
@@ -292,24 +313,22 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
         )
     }
 
-    /** The map could not draw [display]; ignored unless it is still the replay on screen. */
-    fun replayFailed(display: ReplayDisplay) {
+    /** The map could not draw [playing]; ignored unless it is still the playback on screen. */
+    fun replayFailed(playing: ReplayState.Playing) {
         val results = current.value as? MeetupState.Results ?: return
-        val shown = results.replay as? ReplayState.Ready ?: return
-        if (shown.display === display) current.value = results.copy(replay = ReplayState.Failed)
+        if (results.replay === playing) current.value = results.copy(replay = ReplayState.Failed)
     }
 
-    fun replayFinished(display: ReplayDisplay, routes: String?) {
+    fun replayFinished(playing: ReplayState.Playing) {
         val results = current.value as? MeetupState.Results ?: return
-        val shown = results.replay as? ReplayState.Ready ?: return
-        if (shown.display === display) current.value = results.copy(replay = ReplayState.Finished(routes))
+        if (results.replay === playing) current.value = results.copy(replay = ReplayState.Off)
     }
 
     private fun rank(results: MeetupState.Results) {
         streetLookup?.cancel()
         val loading = results.copy(
             venues = emptyList(), selectedId = null, busy = true, notice = null,
-            replay = ReplayState.Off, venueStreets = emptyMap(),
+            replay = ReplayState.Off, venueStreets = emptyMap(), routes = null, checkedRoads = 0,
         )
         current.value = loading
         val categories = results.category?.let(::setOf) ?: allCategories
@@ -326,10 +345,31 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
                     selectedId = result.venues.firstOrNull()?.venue?.id,
                     busy = false,
                     notice = notice,
+                    checkedRoads = result.checkedEdges,
                 )
-                if (result.venues.isNotEmpty()) lookupStreets(result.venues)
+                if (result.venues.isNotEmpty()) {
+                    lookupStreets(result.venues)
+                    lookupRoutes(results.city, results.friends.map { it.origin }, result.venues.first().venue)
+                }
             },
             failed = { current.value = loading.copy(busy = false, notice = MeetupNotice.LOAD_FAILED) },
+        )
+    }
+
+    /** A failure leaves the routes hidden; Visualize search looks them up again and reports its own failure. */
+    private fun lookupRoutes(city: City, friends: List<Origin>, winner: Venue) {
+        launchRequest(
+            work = {
+                try {
+                    source.routes(city, friends, winner)
+                } catch (error: OutOfMemoryError) {
+                    throw TooLarge(error)
+                }
+            },
+            result = { routes ->
+                (current.value as? MeetupState.Results)?.let { current.value = it.copy(routes = routes) }
+            },
+            failed = {},
         )
     }
 
@@ -399,5 +439,5 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
         val allCategories = VenueCategory.entries.toSet()
     }
 
-    private class ReplayTooLarge(cause: OutOfMemoryError) : Exception(cause)
+    private class TooLarge(cause: OutOfMemoryError) : Exception(cause)
 }

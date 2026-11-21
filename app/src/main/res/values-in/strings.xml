@@ -27,7 +27,7 @@
     <string name="hide_venues">Sembunyikan tempat</string>
     <string name="visualize_search">Visualisasikan pencarian</string>
     <string name="preparing_replay">Menyiapkan tayangan pencarian</string>
-    <string name="replay_failed">Tayangan gagal disiapkan. Matikan dan coba lagi.</string>
+    <string name="replay_failed">Tayangan gagal disiapkan. Ketuk Visualisasikan pencarian untuk mencoba lagi.</string>
     <string name="venue_category">Kategori tempat</string>
     <string name="all_categories">Semua kategori</string>
     <string name="category_mall">Mal</string>

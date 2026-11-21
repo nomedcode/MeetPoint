@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,7 +33,6 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.foundation.text.KeyboardActions
@@ -58,7 +55,6 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -108,8 +104,8 @@ internal data class MapScene(
     val venues: List<Venue> = emptyList(),
     val selectedId: Long? = null,
     val ranking: Boolean = false,
-    val replay: ReplayDisplay? = null,
-    val winningRoutes: String? = null,
+    val playback: ReplayState.Playing? = null,
+    val routes: RouteDisplay? = null,
     val friends: List<MeetupFriend> = emptyList(),
     val resultsExpanded: Boolean? = null,
 ) {
@@ -147,8 +143,8 @@ internal fun MeetupScreen(
         is MeetupState.Results -> {
             MapScene(
                 screen.city, venues = screen.venues.map { it.venue }, selectedId = screen.selectedId,
-                ranking = screen.busy, replay = (screen.replay as? ReplayState.Ready)?.display,
-                winningRoutes = (screen.replay as? ReplayState.Finished)?.routes,
+                ranking = screen.busy, playback = screen.replay as? ReplayState.Playing,
+                routes = screen.routes,
                 friends = screen.friends, resultsExpanded = venuesExpanded,
             )
         }
@@ -183,7 +179,7 @@ internal fun MeetupScreen(
                 is MeetupState.Results -> {
                     MapBackButton(model::back, Modifier.align(Alignment.TopStart))
                     if (screen.venues.isNotEmpty()) {
-                        ReplayMapControls(screen, model::setVisualize, Modifier.align(Alignment.TopEnd))
+                        ReplayMapControls(screen, model::visualize, Modifier.align(Alignment.TopEnd))
                     }
                 }
             }
@@ -604,61 +600,48 @@ private fun MapBackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReplayMapControls(results: MeetupState.Results, onToggle: (Boolean) -> Unit, modifier: Modifier) {
-    val enabled = results.replay != ReplayState.Off
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        shadowElevation = 4.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier.statusBarsPadding()
+private fun ReplayMapControls(results: MeetupState.Results, onVisualize: () -> Unit, modifier: Modifier) {
+    val enabled = results.replay == ReplayState.Off || results.replay == ReplayState.Failed
+    Column(
+        modifier.statusBarsPadding()
             .padding(start = 80.dp, top = 16.dp, end = 16.dp, bottom = LocalMapPanelInset.current.height + 40.dp)
             .widthIn(max = 264.dp),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column {
-            Row(
-                Modifier.testTag("visualize-toggle")
-                    .toggleable(value = enabled, role = Role.Switch, onValueChange = onToggle)
-                    .heightIn(min = 48.dp)
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        // The button keeps one size and label in every state; status appears in a separate note below it.
+        Surface(
+            onClick = onVisualize,
+            enabled = enabled,
+            shape = MaterialTheme.shapes.medium,
+            shadowElevation = 4.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.testTag("visualize-button").semantics { role = Role.Button },
+        ) {
+            Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                 Text(
                     stringResource(R.string.visualize_search),
                     style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.weight(1f, fill = false),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
                 )
-                Switch(checked = enabled, onCheckedChange = null)
             }
-            if (enabled) {
-                Column(
-                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                        .padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                ) {
-                    when (results.replay) {
-                        ReplayState.Off -> Unit
-                        ReplayState.Loading -> Busy(R.string.preparing_replay)
-                        ReplayState.Failed -> Text(
+        }
+        if (results.replay == ReplayState.Loading || results.replay == ReplayState.Failed) {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    if (results.replay == ReplayState.Loading) {
+                        Busy(R.string.preparing_replay)
+                    } else {
+                        Text(
                             stringResource(R.string.replay_failed),
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
-                        is ReplayState.Ready, is ReplayState.Finished -> FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            results.friends.forEachIndexed { index, friend ->
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Box(Modifier.size(10.dp).background(replayColors[index % replayColors.size], CircleShape))
-                                    Text(friend.name, style = MaterialTheme.typography.bodyMedium)
-                                }
-                            }
-                        }
                     }
                 }
             }
