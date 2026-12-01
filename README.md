@@ -4,6 +4,8 @@ MeetPoint is an Android app that helps friends pick a place to meet in Bandung o
 Add each person's starting point and travel mode, then compare venues by the longest estimated
 trip. The app shows nearby alternatives, opens directions, and can replay the road search.
 
+[Download the demo APK](https://github.com/nomedcode/MeetPoint/releases/tag/v0.1.0-demo)
+
 ## Build and run on Windows
 
 1. Install JDK 25 and Android SDK Platform 36. Set `JAVA_HOME` to the JDK and `ANDROID_HOME` to
