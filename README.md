@@ -6,7 +6,7 @@ You can replay the road search to see how the app found the result.
 
 ## Download
 
-[Download the demo APK](https://github.com/nomedcode/MeetPoint/releases/download/v0.1.0-demo/app-debug.apk)
+[Download the Alpha 1 APK](https://github.com/nomedcode/MeetPoint/releases/download/v0.1.0-alpha.1/app-debug.apk)
 for Android 8.0 (API 26) or later. This is a debug build for testing.
 
 ## Development
