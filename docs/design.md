@@ -1,7 +1,7 @@
 # MeetPoint — design (fair meetup finder, Kotlin, Android-first)
 
-> The interviews and research date to 2026-11-19. Recheck time-sensitive details
-> against the sources before relying on them.
+> The interviews and research date to 2026-11-19. Recheck library versions and free-tier limits
+> before relying on them.
 
 ## Context
 

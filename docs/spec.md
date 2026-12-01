@@ -24,7 +24,8 @@ dated research are in the [design brief](design.md).
 
 The dependency arrows are `app → engine` and `pipeline → engine`. Use OpenFreeMap's Liberty
 basemap on Android and web. Use `firebase-tools` only to deploy the static site. GPS uses AndroidX
-and the app has no Play Services dependency or Firebase SDK. See the [design brief](design.md) for the dependency and tooling choices.
+and the app has no Play Services dependency or Firebase SDK. See the [design brief](design.md) for
+the dependency and tooling choices.
 
 ## 2. City data
 
@@ -123,7 +124,8 @@ payload. The Android app routes each incoming link through `engine`'s `LinkCodec
 apply equivalent validation from shared JSON test vectors. Require the version to match, strip
 name control characters and enforce at most 30 characters, require finite coordinates within the
 correct city box, and accept only the supported mode values. Reject malformed or out-of-scope
-payloads before updating the meetup and show a clear message. Review the codec and web handling for security at M3.
+payloads before updating the meetup and show a clear message. Review the codec and the web
+handling with the security reviewer at M3.
 
 MeetPoint keeps meetup data on the organizer's phone for at most 24 hours and removes the
 locations when the session ends or expires. An expired meetup cannot be resumed through the app.
@@ -151,14 +153,14 @@ Basemap requests, optional geocoding, directions and WhatsApp sharing use extern
 | Check | Pass condition |
 | --- | --- |
 | Search correctness | Hand-built graphs cover mixed modes, unreachable venues, category filtering, ties at the cutoff and a winner with no alternatives. Include two eligible alternatives on the same block, an eligible alternative just inside the radius and an otherwise eligible venue at exactly 1,000 metres that is excluded. Compare the lockstep result against independent shortest paths and brute-force ranking on random small graphs. |
-| Golden tests in both areas | For each area, a distance-only test uses four friends at selected landmarks and pins the winning venue and longest trip after checking them against the map. Demo ranking continues to use estimated time. |
+| Golden tests in both areas | For each area, a distance-only test uses four friends at the landmarks recorded in [the algorithm notes](algorithm.md) and pins the winning venue and longest trip after checking them against the map. Demo ranking continues to use estimated time. |
 | Data and links | Run the same valid and invalid JSON link vectors through Kotlin and JavaScript. Verify on-device reply import and that session data expires by 24 hours. |
 | Android behavior | Run ViewModel unit tests, a Compose UI test of the main flow, and the manual demo checklist on a 3 GB RAM emulator. Verify area selection, category changes that recompute the center dot and alternatives, bilingual strings, fallback behavior, visualization and the invite round trip. Repeat on a real phone if one is available. |
 | Performance | On the 3 GB RAM emulator, verify both areas can load in at most 2 s, run a four-friend road search in at most 1 s, and keep engine memory at or below 150 MB. Visualize search shows its first animated road within 5 s of the tap, including trace or route preparation, with peak app PSS below 1 GB. Record the time to the winner pulse without a limit. Record measured results and both asset sets' sizes. |
 
-Write tests first. Use JUnit 5 and `kotlin.test` for JVM tests and enforce at least 80% Kover
-coverage on logic in `engine` and `pipeline`. Once the Gradle build exists, run these commands from
-the repo root on Windows and run the Kover verification task configured in the Gradle build.
+Use JUnit 5 and `kotlin.test` for JVM tests and enforce at least 80% Kover coverage on logic in
+`engine` and `pipeline`. See the [README](../README.md) for the Windows build and verification
+commands.
 
 ```powershell
 .\gradlew.bat test
@@ -169,8 +171,8 @@ the repo root on Windows and run the Kover verification task configured in the G
 Include a README with setup, run instructions and an architecture diagram, `docs/algorithm.md`
 with the search, complexity and golden-test comparison, `docs/privacy.md`, and the
 coverage report. Give a short walkthrough at each milestone so the organizer can explain the
-implementation to the lecturers. Before calling a code milestone done, show build, test and
-coverage output, review the Kotlin code, and security-review `LinkCodec` changes.
+implementation to the lecturers. For each code milestone, record the build, test and coverage results. Review changes to `LinkCodec`
+for security.
 
 ## 8. Milestones and release boundaries
 
