@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en"><head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MeetPoint — Add a Friend &amp; Location Search</title>
+  <title>MeetPoint — Concept C: Add Friend &amp; Location Search</title>
   <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
   <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
 globalThis.tailwind = globalThis.tailwind || {};
@@ -157,7 +157,7 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
 <body class="bg-map-land text-light-on-surface font-body antialiased">
   <div class="min-h-[884px] w-full max-w-[390px] mx-auto relative flex flex-col justify-between overflow-hidden bg-map-land" data-stitch-vh="min-h-[884px]===min-h-screen">
 
-    <!-- Bandung Map Layer -->
+    <!-- Mapbox Standard Bandung Basemap -->
     <div class="absolute inset-0 z-0 pointer-events-none" aria-hidden="true">
       <svg viewBox="0 0 390 884" fill="none" xmlns="http://www.w3.org/2000/svg" class="w-full h-full object-cover">
         <rect width="390" height="884" class="fill-map-land"></rect>
@@ -165,26 +165,18 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         <path d="M-10 195 L125 208 L235 215 L395 190" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"></path>
         <path d="M165 75 L182 190 L195 320 L212 435" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"></path>
         <path d="M40 288 L155 265 L265 255 L385 282" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"></path>
-        <path d="M105 120 L125 208 L155 265 L145 380" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"></path>
         <path d="M60 220 H320 M80 242 H300 M140 165 V345 M215 155 V345" stroke="#FFFFFF" stroke-width="1.5"></path>
-        <!-- Mapbox Standard Subtle 3D Buildings -->
         <g fill="#E4E7EC" stroke="#D7DBE2" stroke-width="0.75">
           <path d="M126 198 L142 198 L142 210 L126 210 Z"></path>
           <path d="M192 182 L212 182 L212 196 L192 196 Z"></path>
           <path d="M212 182 L216 186 L216 200 L212 196 Z" fill="#D7DBE2"></path>
-          <path d="M236 226 L256 226 L256 240 L236 240 Z"></path>
         </g>
-
-        <text x="155" y="218" fill="#737688" font-family="Radio Canada Big, sans-serif" font-size="10" font-weight="500">DAGO</text>
-        <text x="165" y="298" fill="#191B25" font-family="Radio Canada Big, sans-serif" font-size="14" font-weight="600">Bandung</text>
-
-        <!-- Selected Pin Preview -->
-        <circle cx="215" cy="215" r="20" fill="#1052FF" fill-opacity="0.16"></circle>
-        <circle cx="215" cy="215" r="8" fill="#1052FF" stroke="#FFFFFF" stroke-width="2.5"></circle>
+        <circle cx="215" cy="240" r="22" fill="#1052FF" fill-opacity="0.16"></circle>
+        <circle cx="215" cy="240" r="9" fill="#1052FF" stroke="#FFFFFF" stroke-width="2.5"></circle>
       </svg>
     </div>
 
-    <!-- Top Chrome: Android Status Bar + Back Button -->
+    <!-- Top Floating Search & Back Bar -->
     <header class="relative z-10 flex flex-col gap-sm px-lg pt-md">
       <div class="flex items-center justify-between px-xs text-light-on-surface">
         <span class="font-body text-label-md tabular-nums" data-design-text-token="label-md">8:23</span>
@@ -195,83 +187,63 @@ if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
         </div>
       </div>
 
-      <div class="flex items-center justify-between">
-        <!-- COMPONENT: button-icon -->
-        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Go back to Friends" class="inline-flex items-center justify-center w-[48px] h-[48px] rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-low transition-colors duration-state-change">
+      <div class="flex items-center gap-sm">
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Go back" class="inline-flex items-center justify-center w-[48px] h-[48px] shrink-0 rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-low">
           <span class="material-symbols-outlined text-[22px]" aria-hidden="true">arrow_back</span>
         </button>
+
+        <label class="flex-1 relative flex items-center">
+          <span class="material-symbols-outlined text-[20px] text-light-primary-container absolute left-md pointer-events-none" aria-hidden="true">search</span>
+          <input type="search" value="Dago, Coblong" aria-label="Search places" placeholder="Search street or landmark" class="w-full min-h-[48px] pl-[40px] pr-md py-sm rounded-md bg-light-surface-container-lowest border border-light-outline-variant text-body-md text-light-on-surface placeholder:text-light-outline focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
+        </label>
       </div>
     </header>
 
     <!-- Bottom Sheet -->
     <div class="relative z-10 flex flex-col gap-sm mt-auto">
-      <div class="px-lg">
+      <div class="flex items-end justify-between px-lg">
         <span class="px-sm py-xs rounded-sm bg-light-surface-container-lowest border border-light-outline-variant font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">
           Mapbox · OpenStreetMap
         </span>
+        <button type="button" class="inline-flex items-center gap-xs min-h-[44px] px-md py-sm rounded-full bg-light-surface-container-lowest text-light-primary border border-light-outline-variant hover:bg-light-surface-container-low">
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">my_location</span>
+          <span class="font-body text-label-md" data-design-text-token="label-md">Current location</span>
+        </button>
       </div>
 
-      <main class="bg-light-surface-container-lowest rounded-t-xl border-t border-light-outline-variant px-2xl pt-md pb-lg flex flex-col gap-lg">
+      <main class="bg-light-surface-container-lowest rounded-t-xl border-t border-light-outline-variant px-2xl pt-md pb-lg flex flex-col gap-md">
         <div class="w-[36px] h-[4px] rounded-full bg-light-outline-variant mx-auto" aria-hidden="true"></div>
 
-        <h1 class="font-headline text-headline-lg text-light-on-surface" data-design-text-token="headline-lg">Add a friend</h1>
+        <div class="flex items-center justify-between gap-sm">
+          <h1 class="font-headline text-headline-lg text-light-on-surface" data-design-text-token="headline-lg">Add a friend</h1>
+          <span class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Tap map to adjust</span>
+        </div>
 
-        <!-- Form Fields -->
-        <div class="flex flex-col gap-md">
-          <!-- COMPONENT: input-field-text -->
-          <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-xs w-full">
-            <span class="font-body text-label-md text-light-on-surface-variant" data-design-text-token="label-md">Friend&#39;s name</span>
-            <input type="text" placeholder="Enter friend&#39;s name" class="w-full min-h-[48px] px-lg py-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant text-body-lg text-light-on-surface placeholder:text-light-outline focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
-          </label>
+        <label data-component-id="input-field-text" data-component-type="input-field" data-component-variant="text" class="flex flex-col gap-xs w-full">
+          <span class="font-body text-label-md text-light-on-surface-variant" data-design-text-token="label-md">Friend&#39;s name</span>
+          <input type="text" placeholder="Enter friend&#39;s name" class="w-full min-h-[48px] px-lg py-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant text-body-lg text-light-on-surface placeholder:text-light-outline focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
+        </label>
 
-          <!-- COMPONENT: input-field-icon -->
-          <label data-component-id="input-field-icon" data-component-type="input-field" data-component-variant="with-icon" class="flex flex-col gap-xs w-full">
-            <span class="font-body text-label-md text-light-on-surface-variant" data-design-text-token="label-md">Search places</span>
-            <div class="relative flex items-center">
-              <span class="material-symbols-outlined text-[20px] text-light-outline absolute left-lg pointer-events-none" aria-hidden="true">search</span>
-              <input type="search" value="Dago, Coblong" placeholder="Search street, district, or landmark" class="w-full min-h-[48px] pl-[44px] pr-lg py-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant text-body-lg text-light-on-surface placeholder:text-light-outline focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none">
-            </div>
-          </label>
-
-          <!-- Use Current Location Link + Starting Point Summary -->
-          <div class="flex items-center justify-between gap-sm">
-            <!-- COMPONENT: button-with-icon -->
-            <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-sm min-h-[48px] px-xs rounded-DEFAULT text-light-primary hover:bg-light-surface-container-low transition-colors duration-state-change">
-              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">my_location</span>
-              <span class="font-body text-label-lg" data-design-text-token="label-lg">Use current location</span>
-            </button>
-            <span class="font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">Or tap map</span>
-          </div>
-
-          <!-- Selected Starting Point Confirmation -->
-          <div class="px-md py-sm rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant flex items-center justify-between gap-sm">
-            <div class="flex items-center gap-sm">
-              <span class="material-symbols-outlined text-[18px] text-light-primary-container" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">location_on</span>
-              <div class="flex flex-col">
-                <span class="font-body text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">Starting point</span>
-                <span class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">Jalan Ir. H. Juanda, Dago</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Travel Mode Segmented Control -->
-          <div class="flex flex-col gap-xs">
-            <span class="font-body text-label-md text-light-on-surface-variant" data-design-text-token="label-md">Travel mode</span>
-            <div class="grid grid-cols-2 rounded-DEFAULT border border-light-outline-variant overflow-hidden" role="radiogroup" aria-label="Travel mode">
-              <button type="button" role="radio" aria-checked="true" class="min-h-[48px] px-md flex items-center justify-center gap-sm bg-light-surface-container text-light-primary border-r border-light-outline-variant">
-                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">check</span>
-                <span class="font-body text-label-lg" data-design-text-token="label-lg">Car</span>
-              </button>
-              <button type="button" role="radio" aria-checked="false" class="min-h-[48px] px-md flex items-center justify-center gap-sm bg-light-surface-container-lowest text-light-on-surface hover:bg-light-surface-container-low">
-                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">two_wheeler</span>
-                <span class="font-body text-label-lg" data-design-text-token="label-lg">Motorbike</span>
-              </button>
-            </div>
+        <div class="px-md py-sm rounded-DEFAULT bg-light-surface-container-low border border-light-outline-variant flex items-center gap-sm">
+          <span class="material-symbols-outlined text-[18px] text-light-primary-container" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">location_on</span>
+          <div class="flex flex-col">
+            <span class="font-body text-label-sm text-light-on-surface-variant" data-design-text-token="label-sm">Starting point</span>
+            <span class="font-body text-body-md text-light-on-surface" data-design-text-token="body-md">Jalan Ir. H. Juanda, Dago</span>
           </div>
         </div>
 
-        <!-- Primary Action -->
-        <!-- COMPONENT: button-primary -->
+        <!-- 2-Column Travel Mode Cards -->
+        <div class="grid grid-cols-2 gap-sm" role="radiogroup" aria-label="Travel mode">
+          <button type="button" role="radio" aria-checked="true" class="min-h-[56px] p-md rounded-md bg-light-surface-container-lowest border-2 border-light-primary-container flex items-center gap-sm text-left">
+            <span class="material-symbols-outlined text-[20px] text-light-primary-container" aria-hidden="true">directions_car</span>
+            <span class="font-body text-label-lg text-light-on-surface" data-design-text-token="label-lg">Car</span>
+          </button>
+          <button type="button" role="radio" aria-checked="false" class="min-h-[56px] p-md rounded-md bg-light-surface-container-low border border-light-outline-variant flex items-center gap-sm text-left">
+            <span class="material-symbols-outlined text-[20px] text-light-on-surface-variant" aria-hidden="true">two_wheeler</span>
+            <span class="font-body text-label-lg text-light-on-surface" data-design-text-token="label-lg">Motorbike</span>
+          </button>
+        </div>
+
         <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full inline-flex items-center justify-center min-h-[48px] px-xl py-md rounded-md bg-light-primary-container text-light-on-primary hover:bg-light-primary transition-colors duration-state-change">
           <span class="font-body text-label-lg" data-design-text-token="label-lg">Save friend</span>
         </button>
