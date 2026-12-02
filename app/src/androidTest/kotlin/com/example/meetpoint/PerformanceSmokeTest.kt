@@ -36,9 +36,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.maplibre.android.maps.MapLibreMap
-import org.maplibre.android.maps.MapView
-import org.maplibre.android.style.layers.LineLayer
+import com.mapbox.common.Cancelable
+import com.mapbox.maps.MapView
+import com.mapbox.maps.MapboxMap
+import com.mapbox.maps.extension.style.layers.generated.LineLayer
+import com.mapbox.maps.extension.style.layers.getLayer
 
 @RunWith(AndroidJUnit4::class)
 class PerformanceSmokeTest {
@@ -272,6 +274,7 @@ class ReplayTapPerformanceTest {
      * the end of playback.
      */
     private fun measureTap(area: City, starts: List<Pair<PointE6, TravelMode>>) {
+        useLocalMapboxStyle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val peakPss = AtomicLong(Debug.getPss() * 1024)
         val sampling = AtomicBoolean(true)
@@ -282,14 +285,21 @@ class ReplayTapPerformanceTest {
             }
         }
         val root = AtomicReference<View>()
-        val map = AtomicReference<MapLibreMap>()
-        var frames: MapView.OnDidFinishRenderingFrameListener? = null
+        val map = AtomicReference<MapboxMap>()
+        var frames: Cancelable? = null
         try {
             val model = MeetupViewModel(AppContainer(instrumentation.targetContext))
             compose.setContent {
                 val host = LocalView.current
                 SideEffect { root.set(host.rootView) }
-                MeetPointTheme { MeetupScreen(model, requestLocation = {}, openDirections = {}) }
+                MeetPointTheme {
+                    MeetupScreen(model, requestLocation = {}, openDirections = {}, mapContent = { scene, tap, select ->
+                        MeetupMap(
+                            scene, tap, select, styleUrl = "",
+                            onReplayFailed = model::replayFailed, onReplayFinished = model::replayFinished,
+                        )
+                    })
+                }
             }
             compose.runOnIdle { model.selectArea(area) }
             starts.forEachIndexed { index, (point, mode) ->
@@ -310,7 +320,7 @@ class ReplayTapPerformanceTest {
             val routesMs = SystemClock.elapsedRealtime() - rankStart - rankMs
             compose.waitUntil(30_000) {
                 compose.runOnUiThread {
-                    findMap(root.get())?.getMapAsync { map.set(it) }
+                    findMap(root.get())?.mapboxMap?.let(map::set)
                     map.get()?.style != null
                 }
             }
@@ -325,22 +335,22 @@ class ReplayTapPerformanceTest {
             val firstRoadAt = AtomicLong(-1)
             val allRoadsAt = AtomicLong(-1)
             compose.runOnUiThread {
-                val view = checkNotNull(findMap(root.get()))
                 val loadedMap = map.get()
-                frames = MapView.OnDidFinishRenderingFrameListener { _, _, _ ->
-                    if (firstRoadAt.get() >= 0 && allRoadsAt.get() >= 0) {
-                        return@OnDidFinishRenderingFrameListener
-                    }
-                    val style = loadedMap.style ?: return@OnDidFinishRenderingFrameListener
-                    val revealed = layerIds.filter { (style.getLayer(it) as? LineLayer)?.lineOpacity?.value == 1f }
+                var queryInFlight = false
+                frames = loadedMap.subscribeRenderFrameFinished {
+                    if (firstRoadAt.get() >= 0 && allRoadsAt.get() >= 0) return@subscribeRenderFrameFinished
+                    val style = loadedMap.style ?: return@subscribeRenderFrameFinished
+                    val revealed = layerIds.filter { (style.getLayer(it) as? LineLayer)?.lineOpacity == 1.0 }
                     val now = SystemClock.elapsedRealtime()
-                    if (firstRoadAt.get() < 0 && revealed.isNotEmpty() &&
-                        loadedMap.queryRenderedFeatures(exposedMap, *revealed.toTypedArray()).isNotEmpty()
-                    ) {
-                        firstRoadAt.set(now)
+                    if (firstRoadAt.get() < 0 && revealed.isNotEmpty() && !queryInFlight) {
+                        queryInFlight = true
+                        loadedMap.queryFeatures(exposedMap, revealed) { roads ->
+                            if (roads.isNotEmpty()) firstRoadAt.compareAndSet(-1, now)
+                            queryInFlight = false
+                        }
                     }
                     if (revealed.size == REPLAY_BUCKETS) allRoadsAt.compareAndSet(-1, now)
-                }.also(view::addOnDidFinishRenderingFrameListener)
+                }
             }
             var tapAt = -1L
             compose.onNodeWithTag("visualize-button").performSemanticsAction(SemanticsActions.OnClick) { click ->
@@ -370,7 +380,7 @@ class ReplayTapPerformanceTest {
             assertTrue(evidence, pulseStartMs in firstRoadMs..playbackMs)
             assertTrue(evidence, peakPss.get() < 1_000_000_000)
         } finally {
-            compose.runOnUiThread { frames?.let { findMap(root.get())?.removeOnDidFinishRenderingFrameListener(it) } }
+            compose.runOnUiThread { frames?.cancel() }
             sampling.set(false)
             sampler.join()
         }
