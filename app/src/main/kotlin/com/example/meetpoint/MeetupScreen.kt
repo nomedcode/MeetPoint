@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,7 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -46,16 +44,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,13 +70,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -143,6 +141,10 @@ internal fun MeetupScreen(
     val showingResults = screen is MeetupState.Results
     var venuesExpanded by rememberSaveable(showingResults) { mutableStateOf(false) }
     var recenter by remember { mutableIntStateOf(0) }
+    // The top search field collapses the sheet so its results and the keyboard both fit.
+    var searchFocused by remember(screen is MeetupState.Draft) { mutableStateOf(false) }
+    // A field keeps focus after Back hides the keyboard, so the form returns as soon as the keyboard closes.
+    val searching = searchFocused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val scene = when (screen) {
         MeetupState.Home -> MapScene(city = null)
         is MeetupState.Friends -> MapScene(screen.city, friends = screen.friends)
@@ -198,7 +200,20 @@ internal fun MeetupScreen(
                             .testTag("recenter"),
                     )
                 }
-                is MeetupState.Draft -> MapBackButton(model::back, Modifier.align(Alignment.TopStart))
+                is MeetupState.Draft -> if (screen.modeOnly) {
+                    MapBackButton(model::back, Modifier.align(Alignment.TopStart))
+                } else {
+                    DraftSearchBar(screen, model, { searchFocused = it }, Modifier.align(Alignment.TopCenter))
+                    if (!searching) {
+                        MapPill(
+                            R.drawable.ic_my_location, R.string.current_location, requestLocation,
+                            enabled = screen.operation != DraftOperation.SNAP,
+                            modifier = Modifier.align(Alignment.BottomEnd)
+                                .padding(end = 16.dp, bottom = LocalMapPanelInset.current.height + 40.dp)
+                                .testTag("current-location"),
+                        )
+                    }
+                }
                 is MeetupState.Results -> {
                     MapBackButton(model::back, Modifier.align(Alignment.TopStart))
                     if (screen.venues.isNotEmpty()) {
@@ -211,7 +226,11 @@ internal fun MeetupScreen(
             when (screen) {
                 MeetupState.Home -> HomePanel(model::selectArea, compactKeyboard)
                 is MeetupState.Friends -> FriendsPanel(screen, model, compactKeyboard)
-                is MeetupState.Draft -> DraftPanel(screen, model, requestLocation, compactKeyboard)
+                is MeetupState.Draft -> if (screen.modeOnly) {
+                    ModePanel(screen, model, compactKeyboard)
+                } else {
+                    DraftPanel(screen, model, compactKeyboard, collapsed = searching)
+                }
                 is MeetupState.Results -> ResultsPanel(
                     screen, model, openDirections, compactKeyboard, venuesExpanded, { venuesExpanded = it },
                 )
@@ -234,7 +253,8 @@ private fun HomePanel(selectArea: (City) -> Unit, compactKeyboard: Boolean) {
             }
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 City.entries.forEach { city ->
-                    AreaOption(
+                    ChoiceCard(
+                        R.drawable.ic_place,
                         cityName(city),
                         stringResource(areaDetail(city)),
                         selected = selected == city,
@@ -281,6 +301,13 @@ private fun FriendsPanel(screen: MeetupState.Friends, model: MeetupViewModel, co
                     modeName(friend.origin.mode),
                     Modifier.clickable(role = Role.Button) { model.editFriend(index) },
                 ) {
+                    IconButton(onClick = { model.editMode(index) }, modifier = Modifier.testTag("mode-friend-$index")) {
+                        Icon(
+                            painterResource(modeIcon(friend.origin.mode)),
+                            contentDescription = stringResource(R.string.change_travel_mode, friend.name),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     IconButton(onClick = { model.removeFriend(index) }) {
                         Icon(
                             painterResource(R.drawable.ic_close),
@@ -300,101 +327,279 @@ private fun FriendsPanel(screen: MeetupState.Friends, model: MeetupViewModel, co
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DraftPanel(
     draft: MeetupState.Draft,
     model: MeetupViewModel,
-    requestLocation: () -> Unit,
     compactKeyboard: Boolean,
+    collapsed: Boolean,
 ) {
     // Only saving locks the form; a search or location request is replaced by the next input.
     val editable = draft.operation != DraftOperation.SNAP
     MeetupPanel(
         compactKeyboard = compactKeyboard,
         content = {
-            Text(stringResource(R.string.add_friend), style = MaterialTheme.typography.titleLarge)
-            OutlinedTextField(
-                value = draft.name,
-                onValueChange = { model.setName(it.take(NAME_LIMIT)) },
-                label = { Text(stringResource(R.string.friend_name)) },
-                singleLine = true,
-                enabled = editable,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth().keepWholeInView().testTag("friend-name"),
-            )
-            OutlinedTextField(
-                value = draft.query,
-                onValueChange = model::setQuery,
-                label = { Text(stringResource(R.string.search_places)) },
-                singleLine = true,
-                enabled = editable,
-                shape = MaterialTheme.shapes.medium,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { model.searchPlaces() }),
-                trailingIcon = {
-                    IconButton(onClick = model::searchPlaces, enabled = editable && draft.query.isNotBlank()) {
-                        Icon(painterResource(R.drawable.ic_search), contentDescription = stringResource(R.string.search))
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().keepWholeInView().testTag("place-query"),
-            )
-            RowList(draft.options) { index, option ->
-                PinRow(
-                    startLabel(option),
-                    Modifier.clickable(enabled = editable, role = Role.Button) { model.chooseStart(option) }
-                        .testTag("place-option-$index"),
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.add_friend),
+                    style = MaterialTheme.typography.headlineLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    stringResource(R.string.tap_map_to_adjust),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            TextButton(
-                onClick = requestLocation,
-                enabled = editable,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("current-location"),
-            ) {
-                Icon(painterResource(R.drawable.ic_my_location), contentDescription = null, Modifier.size(20.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.current_location))
+            if (collapsed) return@MeetupPanel
+            val nameLabel = stringResource(R.string.friend_name)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SectionLabel(R.string.friend_name)
+                OutlinedTextField(
+                    value = draft.name,
+                    onValueChange = { model.setName(it.take(NAME_LIMIT)) },
+                    placeholder = { Text(stringResource(R.string.friend_name_hint)) },
+                    singleLine = true,
+                    enabled = editable,
+                    shape = MaterialTheme.shapes.medium,
+                    colors = fieldColors(),
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.fillMaxWidth().keepWholeInView()
+                        .semantics { contentDescription = nameLabel }.testTag("friend-name"),
+                )
             }
-            SecondaryText(stringResource(R.string.map_pick_hint))
-            Column(Modifier.testTag("selected-start")) {
-                SectionLabel(R.string.pick_start)
-                draft.start?.let { Text(startLabel(it), style = MaterialTheme.typography.bodyLarge) }
-            }
-            SectionLabel(R.string.travel_mode)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                roadModes.forEachIndexed { index, mode ->
-                    SegmentedButton(
+            StartSummary(draft.start)
+            Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                roadModes.forEach { mode ->
+                    ModeCard(
+                        mode,
                         selected = draft.mode == mode,
-                        onClick = { model.setMode(mode) },
-                        shape = SegmentedButtonDefaults.itemShape(index, roadModes.size, baseShape = MaterialTheme.shapes.medium),
+                        onSelect = { model.setMode(mode) },
                         enabled = editable,
-                        modifier = Modifier.testTag("mode-${mode.name}"),
-                    ) { Text(modeName(mode)) }
+                        modifier = Modifier.weight(1f).testTag("mode-${mode.name}"),
+                    )
                 }
             }
         },
         action = {
-            draft.operation?.let { operation ->
-                Busy(
-                    when (operation) {
-                        DraftOperation.SEARCH -> R.string.lookup_in_progress
-                        DraftOperation.LOCATION -> R.string.locating
-                        DraftOperation.SNAP -> R.string.saving_friend
-                    },
-                )
+            DraftStatus(draft)
+            if (!collapsed) {
+                PrimaryButton(R.string.save_friend, model::addFriend, "save-friend", enabled = editable)
             }
-            draft.notice?.let { NoticeText(it, draft.city) }
-            // A landscape keyboard leaves room for one field; the shorter button keeps it whole.
-            PrimaryButton(
-                R.string.save_friend,
-                model::addFriend,
-                "save-friend",
-                enabled = editable,
-                minHeight = if (compactKeyboard) 48.dp else 56.dp,
-            )
         },
     )
 }
+
+/** Screen 03: change one saved friend's mode; saving re-snaps their unchanged start for that mode. */
+@Composable
+private fun ModePanel(draft: MeetupState.Draft, model: MeetupViewModel, compactKeyboard: Boolean) {
+    val editable = draft.operation != DraftOperation.SNAP
+    MeetupPanel(
+        compactKeyboard = compactKeyboard,
+        content = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.travel_mode), style = MaterialTheme.typography.headlineLarge)
+                draft.start?.let { start ->
+                    SecondaryText(stringResource(R.string.travel_mode_description, draft.name, startLabel(start)))
+                }
+            }
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                roadModes.forEach { mode ->
+                    ChoiceCard(
+                        modeIcon(mode),
+                        modeName(mode),
+                        stringResource(modeDetail(mode)),
+                        selected = draft.mode == mode,
+                        onSelect = { model.setMode(mode) },
+                        enabled = editable,
+                        modifier = Modifier.testTag("mode-option-${mode.name}"),
+                    )
+                }
+            }
+        },
+        action = {
+            DraftStatus(draft)
+            PrimaryButton(R.string.update_travel_mode, model::addFriend, "update-mode", enabled = editable)
+        },
+    )
+}
+
+@Composable
+private fun DraftStatus(draft: MeetupState.Draft) {
+    draft.operation?.let { operation ->
+        Busy(
+            when (operation) {
+                DraftOperation.SEARCH -> R.string.lookup_in_progress
+                DraftOperation.LOCATION -> R.string.locating
+                DraftOperation.SNAP -> R.string.saving_friend
+            },
+        )
+    }
+    draft.notice?.let { NoticeText(it, draft.city) }
+}
+
+/** The Concept C search bar over the map, with local results dropping down beneath it. */
+@Composable
+private fun DraftSearchBar(
+    draft: MeetupState.Draft,
+    model: MeetupViewModel,
+    onFocusChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val editable = draft.operation != DraftOperation.SNAP
+    val focusManager = LocalFocusManager.current
+    val searchLabel = stringResource(R.string.search_places)
+    Column(
+        modifier.statusBarsPadding().padding(16.dp).fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MapIconButton(R.drawable.ic_arrow_back, R.string.back, model::back)
+            OutlinedTextField(
+                value = draft.query,
+                onValueChange = model::setQuery,
+                placeholder = { Text(stringResource(R.string.search_hint)) },
+                leadingIcon = {
+                    Icon(
+                        painterResource(R.drawable.ic_search),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primaryContainer,
+                    )
+                },
+                singleLine = true,
+                enabled = editable,
+                shape = MaterialTheme.shapes.medium,
+                colors = fieldColors(),
+                textStyle = MaterialTheme.typography.bodyMedium,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { model.searchPlaces() }),
+                modifier = Modifier.weight(1f)
+                    .onFocusChanged { onFocusChange(it.isFocused) }
+                    .semantics { contentDescription = searchLabel }
+                    .testTag("place-query"),
+            )
+        }
+        if (draft.options.isNotEmpty()) {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+                    RowList(draft.options) { index, option ->
+                        PinRow(
+                            startLabel(option),
+                            Modifier.clickable(enabled = editable, role = Role.Button) {
+                                model.chooseStart(option)
+                                focusManager.clearFocus()
+                            }.testTag("place-option-$index"),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StartSummary(start: StartPoint?) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth()
+            .background(colors.surfaceContainerLow, MaterialTheme.shapes.small)
+            .border(1.dp, colors.outlineVariant, MaterialTheme.shapes.small)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("selected-start"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            painterResource(R.drawable.ic_place),
+            contentDescription = null,
+            tint = colors.primaryContainer,
+            modifier = Modifier.size(18.dp),
+        )
+        Column {
+            Text(
+                stringResource(R.string.pick_start),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+            )
+            Text(
+                start?.let { startLabel(it) } ?: stringResource(R.string.start_not_set),
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (start == null) colors.onSurfaceVariant else colors.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeCard(mode: TravelMode, selected: Boolean, onSelect: () -> Unit, enabled: Boolean, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        selected = selected,
+        onClick = onSelect,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) colors.surfaceContainerLowest else colors.surfaceContainerLow,
+        border = if (selected) BorderStroke(2.dp, colors.primaryContainer) else BorderStroke(1.dp, colors.outlineVariant),
+        modifier = modifier.semantics { role = Role.RadioButton },
+    ) {
+        Row(
+            Modifier.heightIn(min = 56.dp).padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painterResource(modeIcon(mode)),
+                contentDescription = null,
+                tint = if (selected) colors.primaryContainer else colors.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(modeName(mode), style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+private fun MapPill(
+    @DrawableRes icon: Int,
+    @StringRes label: Int,
+    onClick: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        contentColor = MaterialTheme.colorScheme.primary,
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.semantics { role = Role.Button },
+    ) {
+        Row(
+            Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(painterResource(icon), contentDescription = null, modifier = Modifier.size(18.dp))
+            Text(stringResource(label), style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun fieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+    unfocusedPlaceholderColor = MaterialTheme.colorScheme.outline,
+    focusedPlaceholderColor = MaterialTheme.colorScheme.outline,
+)
 
 @Composable
 private fun ResultsPanel(
@@ -612,6 +817,7 @@ private fun MeetupPanel(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         // The panel is the one surface that lifts above the map.
         shadowElevation = 8.dp,
+        modifier = Modifier.hideSideAndBottomEdges(),
     ) {
         Column(
             Modifier.navigationBarsPadding().imePadding().padding(
@@ -644,6 +850,24 @@ private fun MeetupPanel(
             }
         }
     }
+}
+
+/**
+ * Draws the panel one border width past the window's sides and bottom, so only its top edge shows,
+ * like the Stitch sheet's top-only border.
+ */
+private fun Modifier.hideSideAndBottomEdges() = layout { measurable, constraints ->
+    val edge = 1.dp.roundToPx()
+    if (!constraints.hasBoundedWidth) return@layout measurable.measure(constraints).run { layout(width, height) { place(0, 0) } }
+    val placeable = measurable.measure(
+        constraints.copy(
+            minWidth = constraints.minWidth + edge * 2,
+            maxWidth = constraints.maxWidth + edge * 2,
+            minHeight = if (constraints.minHeight > 0) constraints.minHeight + edge else 0,
+            maxHeight = if (constraints.hasBoundedHeight) constraints.maxHeight + edge else Constraints.Infinity,
+        ),
+    )
+    layout(placeable.width - edge * 2, placeable.height - edge) { placeable.place(-edge, 0) }
 }
 
 @Composable
@@ -761,11 +985,20 @@ private fun AreaCard(area: String, onChange: () -> Unit, modifier: Modifier = Mo
 }
 
 @Composable
-private fun AreaOption(name: String, detail: String, selected: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier) {
+private fun ChoiceCard(
+    @DrawableRes icon: Int,
+    name: String,
+    detail: String,
+    selected: Boolean,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
     val colors = MaterialTheme.colorScheme
     Surface(
         selected = selected,
         onClick = onSelect,
+        enabled = enabled,
         shape = MaterialTheme.shapes.medium,
         color = if (selected) colors.surfaceContainerLowest else colors.surfaceContainerLow,
         border = if (selected) BorderStroke(2.dp, colors.primaryContainer) else null,
@@ -783,7 +1016,7 @@ private fun AreaOption(name: String, detail: String, selected: Boolean, onSelect
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painterResource(R.drawable.ic_place),
+                    painterResource(icon),
                     contentDescription = null,
                     tint = if (selected) colors.primaryContainer else colors.onSurfaceVariant,
                     modifier = Modifier.size(20.dp),
@@ -1060,6 +1293,20 @@ private fun modeName(mode: TravelMode): String = stringResource(
         TravelMode.TRANSIT -> error("Transit is not offered in the road-mode demo")
     },
 )
+
+@DrawableRes
+private fun modeIcon(mode: TravelMode): Int = when (mode) {
+    TravelMode.CAR -> R.drawable.ic_directions_car
+    TravelMode.MOTORBIKE -> R.drawable.ic_two_wheeler
+    TravelMode.TRANSIT -> error("Transit is not offered in the road-mode demo")
+}
+
+@StringRes
+private fun modeDetail(mode: TravelMode): Int = when (mode) {
+    TravelMode.CAR -> R.string.mode_car_detail
+    TravelMode.MOTORBIKE -> R.string.mode_motorbike_detail
+    TravelMode.TRANSIT -> error("Transit is not offered in the road-mode demo")
+}
 
 @Composable
 private fun categoryName(category: VenueCategory?): String = stringResource(

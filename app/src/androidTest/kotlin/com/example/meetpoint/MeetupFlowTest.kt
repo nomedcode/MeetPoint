@@ -25,6 +25,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -46,6 +47,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -193,6 +195,32 @@ class MeetupFlowTest {
         compose.runOnIdle { assertEquals(City.BANDUNG, (model.state.value as MeetupState.Friends).city) }
         compose.onNodeWithTag("friends-count")
             .assertTextEquals(context.resources.getQuantityString(R.plurals.friends_added, 0, 0))
+    }
+
+    @Test
+    fun modeButtonOpensTravelModeAndUpdateSavesIt() {
+        val source = FakeData()
+        val model = MeetupViewModel(source)
+        compose.setContent {
+            MeetPointTheme { MeetupScreen(model, requestLocation = {}, openDirections = {}, mapContent = { _, _, _ -> }) }
+        }
+        compose.runOnIdle {
+            model.selectArea(City.BANDUNG)
+            model.openAddFriend()
+            model.setName("Dewi")
+            model.tapMap(source.start)
+            model.addFriend()
+        }
+        compose.waitUntil(5_000) { (model.state.value as? MeetupState.Friends)?.friends?.size == 1 }
+        compose.onNodeWithContentDescription(context.getString(R.string.change_travel_mode, "Dewi"))
+            .assertTouchHeightIsEqualTo(48.dp).performClick()
+        compose.onNodeWithText(context.getString(R.string.travel_mode)).assertIsDisplayed()
+        compose.onNodeWithTag("mode-option-CAR").assertIsSelected()
+        compose.onNodeWithTag("mode-option-MOTORBIKE").performClick().assertIsSelected()
+        compose.onNodeWithTag("update-mode").performClick()
+        compose.waitUntil(5_000) {
+            (model.state.value as? MeetupState.Friends)?.friends?.single()?.origin?.mode == TravelMode.MOTORBIKE
+        }
     }
 
     @Test
@@ -612,7 +640,8 @@ class MeetupFlowTest {
         for (name in listOf("Dewi", "Rafi")) {
             compose.onNodeWithTag("open-add-friend").performClick()
             compose.onNodeWithTag("friend-name").performTextInput(name)
-            compose.onNodeWithTag("map-tap").performClick()
+            // The test map's button sits under the search bar, so click it directly rather than by touch.
+            compose.onNodeWithTag("map-tap").performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithTag("save-friend").performClick()
             compose.waitForIdle()
         }

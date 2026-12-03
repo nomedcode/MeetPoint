@@ -53,6 +53,8 @@ internal sealed interface MeetupState {
         val operation: DraftOperation? = null,
         val notice: MeetupNotice? = null,
         val confirmDiscard: Boolean = false,
+        /** The focused travel-mode editor: only [mode] changes, and back leaves the friend as saved. */
+        val modeOnly: Boolean = false,
     ) : MeetupState {
         val busy: Boolean get() = operation != null
     }
@@ -124,6 +126,12 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
         )
     }
 
+    /** Saving goes through [addFriend], so the unchanged start is re-snapped for the new mode. */
+    fun editMode(index: Int) {
+        editFriend(index)
+        updateDraft { it.copy(modeOnly = true) }
+    }
+
     fun removeFriend(index: Int) {
         val list = current.value as? MeetupState.Friends ?: return
         friends = list.friends.filterIndexed { position, _ -> position != index }
@@ -135,7 +143,7 @@ internal class MeetupViewModel(private val source: MeetupDataSource) : ViewModel
         streetLookup?.cancel()
         current.value = when (val screen = current.value) {
             MeetupState.Home, is MeetupState.Friends -> MeetupState.Home
-            is MeetupState.Draft -> if (draftChanged(screen)) {
+            is MeetupState.Draft -> if (!screen.modeOnly && draftChanged(screen)) {
                 screen.copy(operation = null, confirmDiscard = true)
             } else {
                 MeetupState.Friends(screen.city, friends)

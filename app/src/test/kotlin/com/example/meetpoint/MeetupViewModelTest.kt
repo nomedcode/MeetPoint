@@ -603,6 +603,38 @@ class MeetupViewModelTest {
     }
 
     @Test
+    fun modeEditorResnapsWithTheNewModeAndKeepsNameAndStart() = scenario { model, source ->
+        model.selectArea(City.BANDUNG)
+        add(model, "Ana")
+        val before = assertIs<MeetupState.Friends>(model.state.value).friends.single()
+        model.editMode(0)
+        assertTrue(model.draft.modeOnly)
+        model.setMode(TravelMode.MOTORBIKE)
+        source.snapAvailable = false
+        model.addFriend()
+        advanceUntilIdle()
+        assertEquals(MeetupNotice.NO_ROAD, model.draft.notice)
+        assertTrue(model.draft.modeOnly)
+        source.snapAvailable = true
+        model.addFriend()
+        advanceUntilIdle()
+        val after = assertIs<MeetupState.Friends>(model.state.value).friends.single()
+        assertEquals(before.name to before.start, after.name to after.start)
+        assertEquals(TravelMode.MOTORBIKE, after.origin.mode)
+    }
+
+    @Test
+    fun backFromModeEditorLeavesTheFriendWithoutAsking() = scenario { model, _ ->
+        model.selectArea(City.BANDUNG)
+        add(model, "Ana")
+        val before = assertIs<MeetupState.Friends>(model.state.value).friends
+        model.editMode(0)
+        model.setMode(TravelMode.MOTORBIKE)
+        model.back()
+        assertEquals(before, assertIs<MeetupState.Friends>(model.state.value).friends)
+    }
+
+    @Test
     fun capsFriendsAtSixButKeepsEditingAvailable() = scenario { model, _ ->
         model.selectArea(City.JABODETABEK)
         val start = StartPoint("Monas", jakarta)
