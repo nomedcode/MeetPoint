@@ -43,6 +43,14 @@ class MeetupViewModelTest {
     private val station = StartPoint("Stasiun Bandung", bandung)
 
     @Test
+    fun tripMinutesSpansTheFastestAndSlowestRoundedEtas() {
+        val venue = ranked(1).venue
+        assertEquals(1..3, tripMinutes(RankedVenue(venue, listOf(120L, 121L, 60L))))
+        assertEquals(2..2, tripMinutes(RankedVenue(venue, listOf(61L, 120L))))
+        assertEquals(0..0, tripMinutes(RankedVenue(venue, listOf(0L, 0L))))
+    }
+
+    @Test
     fun compareVenuesShowsWinnerRoutesWithoutPlayback() = scenario { model, source ->
         addTwo(model)
         source.rankResult = SearchResult(listOf(ranked(1), ranked(2)), 3, true)

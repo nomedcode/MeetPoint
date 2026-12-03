@@ -581,6 +581,67 @@ class MeetupFlowTest {
     }
 
     @Test
+    fun cancelSearchReturnsToFriends() {
+        val rankGate = CompletableDeferred<Unit>()
+        val source = FakeData().apply { this.rankGate = rankGate }
+        val model = MeetupViewModel(source)
+        compose.setContent {
+            MeetPointTheme {
+                MeetupScreen(model, requestLocation = {}, openDirections = {}, mapContent = { _, _, _ -> })
+            }
+        }
+        addTestFriends(model, source)
+        compose.onNodeWithTag("compare-venues").performClick()
+        compose.onNodeWithText(context.getString(R.string.finding_fairest_venue)).assertIsDisplayed()
+        val details = context.resources.getQuantityString(
+            R.plurals.balancing_travel_times, 2, 2, context.getString(R.string.city_bandung),
+        )
+        compose.onNodeWithText(details).assertIsDisplayed()
+        compose.onNodeWithTag("cancel-search").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("compare-venues").assertIsDisplayed()
+        rankGate.complete(Unit)
+        compose.runOnIdle {
+            assertEquals(listOf("Dewi", "Rafi"), (model.state.value as MeetupState.Friends).friends.map { it.name })
+        }
+    }
+
+    @Test
+    fun collapsedDirectionsFollowsTheSelectedAlternative() {
+        val source = FakeData()
+        val model = MeetupViewModel(source)
+        var directions: PointE6? = null
+        compose.setContent {
+            MeetPointTheme {
+                MeetupScreen(model, requestLocation = {}, openDirections = { directions = it }, mapContent = { _, _, _ -> })
+            }
+        }
+        addTestFriends(model, source)
+        compose.onNodeWithTag("compare-venues").performClick()
+        compose.onNodeWithTag("results-panel-toggle").performClick()
+        compose.onNodeWithTag("venue-2").performClick()
+        val etaRange = context.getString(R.string.trip_minutes_range, 2, 6)
+        compose.onNodeWithText(etaRange).assertIsDisplayed()
+        compose.onNodeWithTag("results-panel-toggle").performClick()
+        compose.onNodeWithTag("venue-2").assertDoesNotExist()
+        val summary = hasAnyAncestor(hasTestTag("results-panel-toggle"))
+        compose.onNode(hasText(source.cafe.venue.name) and summary, useUnmergedTree = true).assertIsDisplayed()
+        val alternative = context.getString(R.string.alternative_venue_summary, etaRange)
+        compose.onNode(hasText(alternative) and summary, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("directions").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(source.cafe.venue.point, directions) }
+    }
+
+    private fun addTestFriends(model: MeetupViewModel, source: FakeData) = compose.runOnIdle {
+        model.selectArea(City.BANDUNG)
+        for (name in listOf("Dewi", "Rafi")) {
+            model.openAddFriend()
+            model.setName(name)
+            model.tapMap(source.start)
+            model.addFriend()
+        }
+    }
+
+    @Test
     fun addsFriendsAndShowsEstimatedEtas() {
         val source = FakeData()
         var directions: PointE6? = null
@@ -666,6 +727,9 @@ class MeetupFlowTest {
         assertTrue(top("venue-5") < top("venue-2"))
         assertCard(5, "Warung", dewi = 121, rafi = 2, warning = true)
         assertCard(2, "Kedai", dewi = 6, rafi = 2, warning = false)
+        val bestMatch = context.getString(R.string.best_match)
+        inCard(5, bestMatch).assertIsDisplayed()
+        inCard(2, bestMatch).assertDoesNotExist()
         assertTrue(
             inCard(5, "Warung").fetchSemanticsNode().boundsInRoot.top <
                 inCard(5, "Jalan Braga").fetchSemanticsNode().boundsInRoot.top,
@@ -681,8 +745,13 @@ class MeetupFlowTest {
         compose.onNodeWithTag("directions").performClick()
         compose.runOnIdle { assertEquals(source.cafe.venue.point, directions) }
 
+        val rankGate = CompletableDeferred<Unit>()
+        compose.runOnIdle { source.rankGate = rankGate }
         compose.onNodeWithTag("category-picker").performClick()
         compose.onNodeWithTag("category-CAFE").performClick()
+        compose.onNodeWithTag("category-picker").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithTag("cancel-search").assertDoesNotExist()
+        rankGate.complete(Unit)
         compose.onNodeWithTag("venue-5").assertDoesNotExist()
         compose.onNodeWithTag("pin-5").assertDoesNotExist()
         compose.onNodeWithTag("venue-2").assertIsSelected()
@@ -794,7 +863,8 @@ class MeetupFlowTest {
     @Test
     fun realMapPinSelectsCardAndDirectionsUseOriginalVenue() {
         useLocalMapboxStyle()
-        val source = FakeData()
+        val cafeStreet = "Jalan Asia Afrika"
+        val source = FakeData(cafeStreet = cafeStreet)
         val streetGate = CompletableDeferred<Unit>()
         source.streetGate = streetGate
         val model = MeetupViewModel(source)
@@ -874,7 +944,11 @@ class MeetupFlowTest {
             map.get().setCamera(Point.fromLngLat(107.6, -6.9), 10.0)
             streetGate.complete(Unit)
         }
-        compose.onNodeWithText("Jalan Braga").assertIsDisplayed()
+        compose.waitUntil(5_000) {
+            (model.state.value as? MeetupState.Results)?.venueStreets?.get(source.cafe.venue.id) == cafeStreet
+        }
+        compose.onNodeWithText(cafeStreet).assertIsDisplayed()
+        compose.onNodeWithText("Jalan Braga").assertDoesNotExist()
         compose.runOnIdle { assertEquals(10.0, map.get().cameraState.zoom, 0.01) }
 
         compose.onNodeWithTag("results-panel-toggle").performClick()
@@ -1053,7 +1127,7 @@ class MeetupFlowTest {
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextCount(text: String) =
         onAllNodes(hasText(text)).fetchSemanticsNodes().size
 
-    private class FakeData : MeetupDataSource {
+    private class FakeData(private val cafeStreet: String? = null) : MeetupDataSource {
         val start = PointE6(-6_900_000, 107_600_000)
         val restaurant = RankedVenue(
             Venue(5, "Warung", VenueCategory.RESTAURANT, start, 0),
@@ -1064,16 +1138,23 @@ class MeetupFlowTest {
             listOf(301, 120),
         )
         var replayGate: CompletableDeferred<Unit>? = null
+        var rankGate: CompletableDeferred<Unit>? = null
         var streetGate: CompletableDeferred<Unit>? = null
 
         override suspend fun lookup(city: City, query: String) = PlaceLookup(emptyList())
         override suspend fun currentLocation(): PointE6? = null
         override suspend fun snap(city: City, point: PointE6, mode: TravelMode) = Origin(0, mode)
-        override suspend fun rank(city: City, friends: List<Origin>, categories: Set<VenueCategory>) =
-            SearchResult(listOf(restaurant, cafe).filter { it.venue.category in categories }, 5, true)
+        override suspend fun rank(city: City, friends: List<Origin>, categories: Set<VenueCategory>): SearchResult {
+            rankGate?.await()
+            return SearchResult(listOf(restaurant, cafe).filter { it.venue.category in categories }, 5, true)
+        }
         override suspend fun venueStreet(venue: Venue): String? {
             streetGate?.await()
-            return "Jalan Braga".takeIf { venue.id == restaurant.venue.id }
+            return when (venue.id) {
+                restaurant.venue.id -> "Jalan Braga"
+                cafe.venue.id -> cafeStreet
+                else -> null
+            }
         }
         override suspend fun replay(city: City, friends: List<Origin>, categories: Set<VenueCategory>): ReplayDisplay {
             replayGate?.await()

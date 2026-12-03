@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
@@ -47,6 +49,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -79,10 +82,12 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -174,6 +179,12 @@ internal fun MeetupScreen(
     }
     MapWithPanel(
         resultsPanel = scene.resultsPanelContent,
+        mapControlsHeight = when {
+            screen !is MeetupState.Results || !venuesExpanded -> 132.dp
+            screen.replay == ReplayState.Loading || screen.replay == ReplayState.Failed -> 132.dp
+            // Leave room for the 48 dp replay chip and its padding in short windows.
+            else -> 108.dp
+        },
         maxPanelFraction = when (screen) {
             MeetupState.Home, is MeetupState.Friends -> 0.6f
             is MeetupState.Draft -> 0.72f
@@ -611,23 +622,53 @@ private fun ResultsPanel(
     setExpanded: (Boolean) -> Unit,
 ) {
     val selected = results.venues.firstOrNull { it.venue.id == results.selectedId }
-    val header: @Composable () -> Unit = { ResultsPanelHeader(results, expanded, setExpanded) }
-    if (!expanded) {
-        MeetupPanel(compactKeyboard, header = header, content = {})
+    val winnerId = results.venues.firstOrNull()?.venue?.id
+    if (!expanded && results.busy) {
+        MeetupPanel(
+            compactKeyboard = compactKeyboard,
+            content = {
+                Column(
+                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(stringResource(R.string.finding_fairest_venue), style = MaterialTheme.typography.headlineLarge)
+                    SecondaryText(
+                        pluralStringResource(
+                            R.plurals.balancing_travel_times, results.friends.size, results.friends.size, cityName(results.city),
+                        ),
+                    )
+                }
+                LinearProgressIndicator(
+                    Modifier.fillMaxWidth().height(8.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                )
+            },
+            action = { SecondaryButton(R.string.cancel_search, model::back, "cancel-search") },
+        )
         return
     }
     MeetupPanel(
         compactKeyboard = compactKeyboard,
-        header = header,
+        header = {
+            ResultsPanelHeader(
+                expanded,
+                selected = if (expanded) null else selected,
+                street = selected?.let { results.venueStreets[it.venue.id] },
+                isWinner = selected?.venue?.id == winnerId,
+                setExpanded = setExpanded,
+            )
+        },
         content = {
-            CategoryPicker(results.category, enabled = !results.busy, onSelect = model::setCategory)
-            if (results.venues.isNotEmpty()) {
+            if (expanded) {
+                CategoryPicker(results.category, enabled = !results.busy, onSelect = model::setCategory)
                 Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     results.venues.forEach { ranked ->
                         VenueCard(
                             ranked,
                             results.friends,
                             results.venueStreets[ranked.venue.id],
+                            isWinner = ranked.venue.id == winnerId,
                             selected = ranked.venue.id == results.selectedId,
                             onSelect = { model.selectVenue(ranked.venue.id) },
                         )
@@ -635,7 +676,7 @@ private fun ResultsPanel(
                 }
             }
         },
-        action = {
+        action = if (expanded || selected != null) ({
             if (results.busy) Busy(R.string.ranking_venues)
             results.notice?.let { notice ->
                 NoticeText(notice, results.city)
@@ -646,26 +687,41 @@ private fun ResultsPanel(
                 }
             }
             if (selected != null) {
-                Text(
-                    selected.venue.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (expanded) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            selected.venue.name,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            tripRangeLabel(selected),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 PrimaryButton(R.string.directions, { openDirections(selected.venue.point) }, "directions")
             }
-        },
+        }) else null,
     )
 }
 
 @Composable
 private fun ResultsPanelHeader(
-    results: MeetupState.Results,
     expanded: Boolean,
+    selected: RankedVenue?,
+    street: String?,
+    isWinner: Boolean,
     setExpanded: (Boolean) -> Unit,
 ) {
     val action = stringResource(if (expanded) R.string.hide_venues else R.string.show_venues)
-    val winner = if (expanded) null else results.venues.firstOrNull()?.venue
     Row(
         Modifier.fillMaxWidth()
             .testTag("results-panel-toggle")
@@ -682,18 +738,28 @@ private fun ResultsPanelHeader(
                 ) { _, amount -> distance += amount }
             }
             .heightIn(min = 48.dp)
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 24.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+            if (selected != null) {
+                Text(
+                    stringResource(
+                        if (isWinner) R.string.fairest_midpoint_summary else R.string.alternative_venue_summary,
+                        tripRangeLabel(selected),
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
             Text(
-                winner?.name ?: stringResource(if (results.busy && !expanded) R.string.ranking_venues else R.string.compare_venues),
-                style = MaterialTheme.typography.titleMedium,
+                selected?.venue?.name ?: stringResource(R.string.compare_venues),
+                style = if (selected == null) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            winner?.let { results.venueStreets[it.id] }?.let { street ->
+            if (selected != null && street != null) {
                 Text(
                     street,
                     style = MaterialTheme.typography.bodyMedium,
@@ -716,6 +782,7 @@ private fun ResultsPanelHeader(
 @Composable
 private fun MapWithPanel(
     maxPanelFraction: Float,
+    mapControlsHeight: Dp,
     map: @Composable BoxScope.() -> Unit,
     panel: @Composable (compactKeyboard: Boolean) -> Unit,
     modifier: Modifier,
@@ -758,7 +825,7 @@ private fun MapWithPanel(
         val imeBottom = ime.getBottom(this).coerceAtMost(height)
         val visibleHeight = height - imeBottom
         val fractionLimit = (visibleHeight * maxPanelFraction).roundToInt()
-        val mapControlsSpace = statusBars.getTop(this) + 132.dp.roundToPx()
+        val mapControlsSpace = statusBars.getTop(this) + mapControlsHeight.roundToPx()
         val resultsLimit = (visibleHeight - mapControlsSpace).coerceAtLeast(visibleHeight / 2)
         val visibleLimit = if (compactKeyboard) {
             maxOf(fractionLimit, visibleHeight - statusBars.getTop(this))
@@ -921,6 +988,7 @@ private fun BrandChip() {
 @Composable
 private fun ReplayMapControls(results: MeetupState.Results, onVisualize: () -> Unit, modifier: Modifier) {
     val enabled = results.replay == ReplayState.Off || results.replay == ReplayState.Failed
+    val colors = MaterialTheme.colorScheme
     Column(
         modifier.statusBarsPadding()
             .padding(start = 80.dp, top = 16.dp, end = 16.dp, bottom = LocalMapPanelInset.current.height + 40.dp)
@@ -933,15 +1001,26 @@ private fun ReplayMapControls(results: MeetupState.Results, onVisualize: () -> U
             onClick = onVisualize,
             enabled = enabled,
             shape = MaterialTheme.shapes.medium,
+            color = colors.surfaceContainerLowest,
             shadowElevation = 4.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(1.dp, colors.outlineVariant),
             modifier = Modifier.testTag("visualize-button").semantics { role = Role.Button },
         ) {
-            Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+            Row(
+                Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_hub),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = if (enabled) colors.primary else colors.onSurface.copy(alpha = 0.38f),
+                )
                 Text(
                     stringResource(R.string.visualize_search),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
                 )
             }
         }
@@ -1154,9 +1233,10 @@ private fun SecondaryButton(@StringRes text: Int, onClick: () -> Unit, tag: Stri
 }
 
 @Composable
-private fun SectionLabel(@StringRes text: Int) {
+private fun SectionLabel(@StringRes text: Int, modifier: Modifier = Modifier) {
     Text(
         stringResource(text),
+        modifier = modifier,
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -1170,38 +1250,50 @@ private fun SecondaryText(text: String) {
 @Composable
 private fun CategoryPicker(category: VenueCategory?, enabled: Boolean, onSelect: (VenueCategory?) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    Box {
-        OutlinedButton(
-            onClick = { expanded = true },
-            enabled = enabled,
-            shape = MaterialTheme.shapes.medium,
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-            contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("category-picker"),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.venue_category), style = MaterialTheme.typography.labelMedium)
-                Text(categoryName(category), style = MaterialTheme.typography.bodyLarge)
+    val label = stringResource(R.string.venue_category)
+    val value = categoryName(category)
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SectionLabel(R.string.venue_category, Modifier.clearAndSetSemantics {})
+        Box {
+            OutlinedButton(
+                onClick = { expanded = true },
+                enabled = enabled,
+                shape = MaterialTheme.shapes.medium,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+                contentPadding = PaddingValues(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("category-picker").semantics {
+                    contentDescription = label
+                    stateDescription = value
+                },
+            ) {
+                Text(value, modifier = Modifier.weight(1f).clearAndSetSemantics {}, style = MaterialTheme.typography.bodyLarge)
+                Icon(painterResource(R.drawable.ic_arrow_drop_down), contentDescription = null)
             }
-            Icon(painterResource(R.drawable.ic_arrow_drop_down), contentDescription = null)
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            (listOf<VenueCategory?>(null) + VenueCategory.entries).forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(categoryName(option)) },
-                    onClick = {
-                        expanded = false
-                        onSelect(option)
-                    },
-                    modifier = Modifier.testTag("category-${option?.name ?: "all"}"),
-                )
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                (listOf<VenueCategory?>(null) + VenueCategory.entries).forEach { option ->
+                    DropdownMenuItem(
+                        text = { Text(categoryName(option)) },
+                        onClick = {
+                            expanded = false
+                            onSelect(option)
+                        },
+                        modifier = Modifier.testTag("category-${option?.name ?: "all"}"),
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun VenueCard(ranked: RankedVenue, friends: List<MeetupFriend>, street: String?, selected: Boolean, onSelect: () -> Unit) {
+private fun VenueCard(
+    ranked: RankedVenue,
+    friends: List<MeetupFriend>,
+    street: String?,
+    isWinner: Boolean,
+    selected: Boolean,
+    onSelect: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     // The selected card is white, outlined and lifted; the others sit flat on the card fill.
     Surface(
@@ -1213,14 +1305,44 @@ private fun VenueCard(ranked: RankedVenue, friends: List<MeetupFriend>, street: 
         shadowElevation = if (selected) 2.dp else 0.dp,
         modifier = Modifier.fillMaxWidth().testTag("venue-${ranked.venue.id}").semantics { role = Role.RadioButton },
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                ranked.venue.name,
-                style = MaterialTheme.typography.titleLarge,
-            )
-            street?.let { SecondaryText(it) }
-            friends.zip(ranked.perFriendCosts).forEach { (friend, seconds) ->
-                SecondaryText(stringResource(R.string.friend_estimated_trip, friend.name, minutes(seconds)))
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(ranked.venue.name, style = MaterialTheme.typography.titleLarge)
+                    street?.let { SecondaryText(it) }
+                }
+                if (isWinner) {
+                    Text(
+                        stringResource(R.string.best_match),
+                        modifier = Modifier.background(colors.surfaceContainer, MaterialTheme.shapes.extraSmall)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.primary,
+                    )
+                }
+            }
+            HorizontalDivider(color = colors.outlineVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                friends.zip(ranked.perFriendCosts).withIndex().chunked(2).forEach { trips ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        trips.forEach { (index, trip) ->
+                            val (friend, seconds) = trip
+                            Row(
+                                Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.size(8.dp).background(replayColors[index % replayColors.size], CircleShape))
+                                Text(
+                                    stringResource(R.string.friend_estimated_trip, friend.name, minutes(seconds)),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        if (trips.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
             }
             if (ranked.hasLongTrip) {
                 Text(
@@ -1322,5 +1444,14 @@ private fun categoryName(category: VenueCategory?): String = stringResource(
     },
 )
 
+@Composable
+private fun tripRangeLabel(ranked: RankedVenue): String {
+    val range = tripMinutes(ranked)
+    return stringResource(R.string.trip_minutes_range, range.first, range.last)
+}
+
 /** Estimated trip minutes, rounded up so a displayed ETA never understates the estimate. */
 private fun minutes(seconds: Long): Int = ((seconds + 59) / 60).toInt()
+
+internal fun tripMinutes(ranked: RankedVenue): IntRange =
+    minutes(ranked.perFriendCosts.min())..minutes(ranked.longestTrip)
