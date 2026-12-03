@@ -14,6 +14,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.lifecycle.viewModelScope
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.meetpoint.engine.data.City
@@ -31,6 +32,7 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipFile
 import kotlin.concurrent.thread
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -287,8 +289,10 @@ class ReplayTapPerformanceTest {
         val root = AtomicReference<View>()
         val map = AtomicReference<MapboxMap>()
         var frames: Cancelable? = null
+        // Nothing clears a view model built by hand, so the finally block stops its work like onCleared would;
+        // otherwise the next test loads a second city while this one is still referenced.
+        val model = MeetupViewModel(AppContainer(instrumentation.targetContext))
         try {
-            val model = MeetupViewModel(AppContainer(instrumentation.targetContext))
             compose.setContent {
                 val host = LocalView.current
                 SideEffect { root.set(host.rootView) }
@@ -381,6 +385,7 @@ class ReplayTapPerformanceTest {
             assertTrue(evidence, peakPss.get() < 1_000_000_000)
         } finally {
             compose.runOnUiThread { frames?.cancel() }
+            model.viewModelScope.cancel()
             sampling.set(false)
             sampler.join()
         }
