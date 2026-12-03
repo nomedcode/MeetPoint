@@ -1,7 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="choose_area">Pilih area pertemuan</string>
+    <string name="choose_area_description">Pilih kota atau wilayah metropolitan untuk menentukan titik awal peserta.</string>
+    <string name="area_bandung_detail">Bandung Raya &amp; Cimahi</string>
+    <string name="area_jabodetabek_detail">Jakarta, Bogor, Depok, Tangerang, Bekasi</string>
+    <string name="continue_in_area">Lanjut di %1$s</string>
+    <string name="select_area">Pilih area</string>
+    <string name="recenter_region">Pusatkan peta ke wilayah</string>
+    <string name="recenter_area">Pusatkan peta ke area</string>
     <string name="friends_title">Teman</string>
+    <plurals name="friends_added">
+        <item quantity="other">%d ditambahkan</item>
+    </plurals>
     <string name="friends_empty">Tambahkan minimal dua teman untuk membandingkan tempat.</string>
     <string name="add_friend">Tambah teman</string>
     <string name="remove_friend">Hapus %1$s</string>

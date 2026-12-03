@@ -1,10 +1,12 @@
 package com.example.meetpoint
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +64,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -75,6 +78,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -108,6 +112,8 @@ internal data class MapScene(
     val routes: RouteDisplay? = null,
     val friends: List<MeetupFriend> = emptyList(),
     val resultsExpanded: Boolean? = null,
+    /** Bumped by a recenter button so the map reapplies this screen's default camera. */
+    val recenter: Int = 0,
 ) {
     val resultsPanelContent get() = resultsExpanded?.let { ResultsPanelContent(it, venues) }
 }
@@ -136,6 +142,7 @@ internal fun MeetupScreen(
     val screen = model.state.collectAsStateWithLifecycle().value
     val showingResults = screen is MeetupState.Results
     var venuesExpanded by rememberSaveable(showingResults) { mutableStateOf(false) }
+    var recenter by remember { mutableIntStateOf(0) }
     val scene = when (screen) {
         MeetupState.Home -> MapScene(city = null)
         is MeetupState.Friends -> MapScene(screen.city, friends = screen.friends)
@@ -148,7 +155,7 @@ internal fun MeetupScreen(
                 friends = screen.friends, resultsExpanded = venuesExpanded,
             )
         }
-    }
+    }.copy(recenter = recenter)
     BackHandler(enabled = screen != MeetupState.Home) { model.back() }
     if (screen is MeetupState.Draft && screen.confirmDiscard) {
         AlertDialog(
@@ -173,8 +180,24 @@ internal fun MeetupScreen(
         map = {
             mapContent(scene, model::tapMap, model::selectVenue)
             when (screen) {
-                MeetupState.Home -> Unit
-                is MeetupState.Friends -> AreaCard(cityName(screen.city), model::back, Modifier.align(Alignment.TopCenter))
+                MeetupState.Home -> Row(
+                    Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(16.dp).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BrandChip()
+                    MapIconButton(R.drawable.ic_my_location, R.string.recenter_region, { recenter++ }, Modifier.testTag("recenter"))
+                }
+                is MeetupState.Friends -> {
+                    AreaCard(cityName(screen.city), model::back, Modifier.align(Alignment.TopCenter))
+                    // Sits above the bundled-data credit at the map's lower edge.
+                    MapIconButton(
+                        R.drawable.ic_my_location, R.string.recenter_area, { recenter++ },
+                        Modifier.align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = LocalMapPanelInset.current.height + 40.dp)
+                            .testTag("recenter"),
+                    )
+                }
                 is MeetupState.Draft -> MapBackButton(model::back, Modifier.align(Alignment.TopStart))
                 is MeetupState.Results -> {
                     MapBackButton(model::back, Modifier.align(Alignment.TopStart))
@@ -200,21 +223,35 @@ internal fun MeetupScreen(
 
 @Composable
 private fun HomePanel(selectArea: (City) -> Unit, compactKeyboard: Boolean) {
+    // Leaving Home drops this, so returning through Change area starts with no area selected.
+    var selected by rememberSaveable { mutableStateOf<City?>(null) }
     MeetupPanel(
         compactKeyboard = compactKeyboard,
         content = {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineSmall)
-            Text(
-                stringResource(R.string.choose_area),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            RowList(City.entries) { _, city ->
-                PinRow(
-                    cityName(city),
-                    Modifier.clickable(role = Role.Button) { selectArea(city) }.testTag("city-${city.id}"),
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.choose_area), style = MaterialTheme.typography.headlineLarge)
+                SecondaryText(stringResource(R.string.choose_area_description))
             }
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                City.entries.forEach { city ->
+                    AreaOption(
+                        cityName(city),
+                        stringResource(areaDetail(city)),
+                        selected = selected == city,
+                        onSelect = { selected = city },
+                        modifier = Modifier.testTag("city-${city.id}"),
+                    )
+                }
+            }
+        },
+        action = {
+            val area = selected
+            PrimaryButton(
+                if (area == null) stringResource(R.string.select_area) else stringResource(R.string.continue_in_area, cityName(area)),
+                { area?.let(selectArea) },
+                "continue-area",
+                enabled = area != null,
+            )
         },
     )
 }
@@ -224,17 +261,31 @@ private fun FriendsPanel(screen: MeetupState.Friends, model: MeetupViewModel, co
     MeetupPanel(
         compactKeyboard = compactKeyboard,
         content = {
-            Text(stringResource(R.string.friends_title), style = MaterialTheme.typography.titleLarge)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    stringResource(R.string.friends_title),
+                    style = MaterialTheme.typography.headlineLarge,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    pluralStringResource(R.plurals.friends_added, screen.friends.size, screen.friends.size),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("friends-count"),
+                )
+            }
             RowList(screen.friends) { index, friend ->
-                PinRow(
+                FriendRow(
+                    index,
                     friend.name,
+                    modeName(friend.origin.mode),
                     Modifier.clickable(role = Role.Button) { model.editFriend(index) },
-                    subtitle = modeName(friend.origin.mode),
                 ) {
                     IconButton(onClick = { model.removeFriend(index) }) {
                         Icon(
                             painterResource(R.drawable.ic_close),
                             contentDescription = stringResource(R.string.remove_friend, friend.name),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -557,26 +608,36 @@ private fun MeetupPanel(
 ) {
     Surface(
         shape = MaterialTheme.shapes.large.copy(bottomStart = ZeroCornerSize, bottomEnd = ZeroCornerSize),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         // The panel is the one surface that lifts above the map.
         shadowElevation = 8.dp,
     ) {
         Column(
             Modifier.navigationBarsPadding().imePadding().padding(
-                top = if (header != null || compactKeyboard) 0.dp else 24.dp,
+                top = if (compactKeyboard) 0.dp else 12.dp,
                 bottom = if (compactKeyboard) 2.dp else if (header != null) 8.dp else 16.dp,
             ),
         ) {
+            if (!compactKeyboard) {
+                Box(
+                    Modifier.align(Alignment.CenterHorizontally)
+                        .padding(bottom = if (header != null) 4.dp else 12.dp)
+                        .size(width = 36.dp, height = 4.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant, CircleShape),
+                )
+            }
             header?.invoke()
             Column(
                 Modifier.weight(1f, fill = false)
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 content = content,
             )
             if (action != null) {
                 Column(
-                    Modifier.padding(start = 20.dp, end = 20.dp, top = if (compactKeyboard) 2.dp else 16.dp),
+                    Modifier.padding(start = 24.dp, end = 24.dp, top = if (compactKeyboard) 2.dp else 16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     content = action,
                 )
@@ -587,15 +648,48 @@ private fun MeetupPanel(
 
 @Composable
 private fun MapBackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    MapIconButton(R.drawable.ic_arrow_back, R.string.back, onClick, modifier.statusBarsPadding().padding(16.dp))
+}
+
+@Composable
+private fun MapIconButton(@DrawableRes icon: Int, @StringRes label: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
     // A raised circle with a small shadow stays readable over any map tile; the outline separates it from a dark map.
     Surface(
         shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shadowElevation = 4.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = modifier.statusBarsPadding().padding(16.dp),
+        modifier = modifier,
     ) {
         IconButton(onClick = onClick) {
-            Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = stringResource(R.string.back))
+            Icon(painterResource(icon), contentDescription = stringResource(label))
+        }
+    }
+}
+
+@Composable
+private fun BrandChip() {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            Modifier.heightIn(min = 40.dp).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                painterResource(R.drawable.ic_explore),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                stringResource(R.string.app_name),
+                style = MaterialTheme.typography.titleMedium.copy(fontFamily = MaterialTheme.typography.titleLarge.fontFamily),
+            )
         }
     }
 }
@@ -653,15 +747,87 @@ private fun ReplayMapControls(results: MeetupState.Results, onVisualize: () -> U
 private fun AreaCard(area: String, onChange: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shadowElevation = 4.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = modifier.statusBarsPadding().padding(16.dp).fillMaxWidth(),
     ) {
         Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(painterResource(R.drawable.ic_place), contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Icon(painterResource(R.drawable.ic_place), contentDescription = null, tint = MaterialTheme.colorScheme.primaryContainer)
             Text(area, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 12.dp))
             TextButton(onClick = onChange) { Text(stringResource(R.string.change_area)) }
         }
+    }
+}
+
+@Composable
+private fun AreaOption(name: String, detail: String, selected: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        selected = selected,
+        onClick = onSelect,
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) colors.surfaceContainerLowest else colors.surfaceContainerLow,
+        border = if (selected) BorderStroke(2.dp, colors.primaryContainer) else null,
+        modifier = modifier.fillMaxWidth().semantics { role = Role.RadioButton },
+    ) {
+        Row(
+            Modifier.heightIn(min = 64.dp).padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier.size(40.dp)
+                    .background(if (selected) colors.surfaceContainer else colors.surfaceContainerLowest, CircleShape)
+                    .border(1.dp, if (selected) colors.surfaceContainer else colors.outlineVariant, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painterResource(R.drawable.ic_place),
+                    contentDescription = null,
+                    tint = if (selected) colors.primaryContainer else colors.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.titleMedium)
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+            Icon(
+                painterResource(if (selected) R.drawable.ic_check_circle else R.drawable.ic_radio_unchecked),
+                contentDescription = null,
+                tint = if (selected) colors.primaryContainer else colors.outline,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun FriendRow(
+    index: Int,
+    name: String,
+    mode: String,
+    modifier: Modifier = Modifier,
+    trailing: @Composable () -> Unit,
+) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 60.dp).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // The dot matches this friend's map pin and route.
+        Box(
+            Modifier.size(40.dp).background(MaterialTheme.colorScheme.surfaceContainer, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(8.dp).background(replayColors[index % replayColors.size], CircleShape))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.titleMedium)
+            SecondaryText(mode)
+        }
+        trailing()
     }
 }
 
@@ -712,14 +878,31 @@ private fun PrimaryButton(
     onClick: () -> Unit,
     tag: String,
     enabled: Boolean = true,
-    minHeight: Dp = 56.dp,
+    minHeight: Dp = 48.dp,
+) = PrimaryButton(stringResource(text), onClick, tag, enabled, minHeight)
+
+@Composable
+private fun PrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    tag: String,
+    enabled: Boolean = true,
+    minHeight: Dp = 48.dp,
 ) {
+    val colors = MaterialTheme.colorScheme
     Button(
         onClick = onClick,
         enabled = enabled,
         shape = MaterialTheme.shapes.medium,
+        // onPrimaryContainer keeps AA contrast on the bright blue in both themes; disabled stays above 4.5:1.
+        colors = ButtonDefaults.buttonColors(
+            containerColor = colors.primaryContainer,
+            contentColor = colors.onPrimaryContainer,
+            disabledContainerColor = colors.surfaceContainerHigh,
+            disabledContentColor = colors.onSurfaceVariant,
+        ),
         modifier = Modifier.fillMaxWidth().heightIn(min = minHeight).testTag(tag),
-    ) { Text(stringResource(text)) }
+    ) { Text(text, style = MaterialTheme.typography.labelLarge) }
 }
 
 @Composable
@@ -728,9 +911,13 @@ private fun SecondaryButton(@StringRes text: Int, onClick: () -> Unit, tag: Stri
         onClick = onClick,
         enabled = enabled,
         shape = MaterialTheme.shapes.medium,
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag),
-    ) { Text(stringResource(text)) }
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag),
+    ) { Text(stringResource(text), style = MaterialTheme.typography.labelLarge) }
 }
 
 @Composable
@@ -850,6 +1037,12 @@ private fun NoticeText(notice: MeetupNotice, city: City) {
 @Composable
 private fun startLabel(start: StartPoint): String =
     start.label ?: stringResource(R.string.coordinates, start.point.latitude / 1e6, start.point.longitude / 1e6)
+
+@StringRes
+private fun areaDetail(city: City): Int = when (city) {
+    City.BANDUNG -> R.string.area_bandung_detail
+    City.JABODETABEK -> R.string.area_jabodetabek_detail
+}
 
 @Composable
 private fun cityName(city: City): String = stringResource(

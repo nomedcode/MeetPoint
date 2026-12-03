@@ -295,7 +295,7 @@ internal fun MeetupMap(
     val city = scene.city
     val winner = scene.venues.firstOrNull()?.point
     val resultsExpanded = scene.resultsExpanded
-    LaunchedEffect(map, city, winner, scene.ranking, statusBarPx, resultsExpanded == null) {
+    LaunchedEffect(map, city, winner, scene.ranking, statusBarPx, resultsExpanded == null, scene.recenter) {
         if (scene.ranking || resultsExpanded != null) return@LaunchedEffect
         val size = snapshotFlow { viewSize }.first { it.width > 0 && it.height > 0 }
         val center = winner?.geoPoint() ?: city?.center()

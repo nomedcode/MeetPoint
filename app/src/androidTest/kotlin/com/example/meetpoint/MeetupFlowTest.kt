@@ -30,7 +30,9 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
@@ -173,6 +175,24 @@ class MeetupFlowTest {
         compose.onNodeWithText(context.getString(R.string.map_unavailable)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.map_attribution)).assertIsDisplayed()
         compose.runOnIdle { assertNull(findMap(root.get())) }
+    }
+
+    @Test
+    fun areaContinuesOnlyAfterASelection() {
+        val model = MeetupViewModel(FakeData())
+        compose.setContent {
+            MeetPointTheme { MeetupScreen(model, requestLocation = {}, openDirections = {}, mapContent = { _, _, _ -> }) }
+        }
+        compose.onNodeWithTag("continue-area").assertIsNotEnabled()
+            .assertTextEquals(context.getString(R.string.select_area))
+        compose.onNodeWithTag("city-bandung").performClick().assertIsSelected()
+        compose.onNodeWithTag("city-jabodetabek").assertIsNotSelected()
+        compose.onNodeWithTag("continue-area").assertIsEnabled()
+            .assertTextEquals(context.getString(R.string.continue_in_area, context.getString(R.string.city_bandung)))
+            .performClick()
+        compose.runOnIdle { assertEquals(City.BANDUNG, (model.state.value as MeetupState.Friends).city) }
+        compose.onNodeWithTag("friends-count")
+            .assertTextEquals(context.resources.getQuantityString(R.plurals.friends_added, 0, 0))
     }
 
     @Test
@@ -588,6 +608,7 @@ class MeetupFlowTest {
             }
         }
         compose.onNodeWithTag("city-bandung").performClick()
+        compose.onNodeWithTag("continue-area").performClick()
         for (name in listOf("Dewi", "Rafi")) {
             compose.onNodeWithTag("open-add-friend").performClick()
             compose.onNodeWithTag("friend-name").performTextInput(name)
@@ -797,6 +818,7 @@ class MeetupFlowTest {
         }
         val visibleMap = RectF(0f, backBottom - mapBounds.top, mapBounds.width, top("results-panel-toggle") - mapBounds.top)
         var pin: Offset? = null
+        var previous: Offset? = null
         compose.waitUntil(20_000) {
             val loaded = map.get()
             val features = renderedFeatures(loaded, listOf(FRIENDS_LAYER, "meetup-center", "meetup-alternatives")) { visibleMap }
@@ -808,7 +830,10 @@ class MeetupFlowTest {
                 if (point != null) {
                     compose.runOnUiThread {
                         val pixel = loaded.pixelForCoordinate(point)
-                        pin = Offset(pixel.x.toFloat(), pixel.y.toFloat())
+                        val current = Offset(pixel.x.toFloat(), pixel.y.toFloat())
+                        // The camera refits after the panel settles; tap only once the pin stops moving.
+                        if (previous?.let { (it - current).getDistance() < 1f } == true) pin = current
+                        previous = current
                     }
                 }
             }
@@ -925,6 +950,7 @@ class MeetupFlowTest {
         }
         val back = compose.onNodeWithContentDescription(context.getString(R.string.back))
         compose.onNodeWithTag("city-bandung").performClick()
+        compose.onNodeWithTag("continue-area").performClick()
         compose.onNodeWithTag("open-add-friend").performClick()
         back.assertTouchHeightIsEqualTo(48.dp).assertTouchWidthIsEqualTo(48.dp).performClick()
         compose.onNodeWithTag("open-add-friend").assertIsDisplayed()

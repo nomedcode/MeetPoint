@@ -4,7 +4,18 @@
     <string name="city_bandung" translatable="false">Bandung</string>
     <string name="city_jabodetabek" translatable="false">Jabodetabek</string>
     <string name="choose_area">Choose a meetup area</string>
+    <string name="choose_area_description">Select your city or metro region to set participant starting points.</string>
+    <string name="area_bandung_detail">Bandung Raya &amp; Cimahi</string>
+    <string name="area_jabodetabek_detail">Jakarta, Bogor, Depok, Tangerang, Bekasi</string>
+    <string name="continue_in_area">Continue in %1$s</string>
+    <string name="select_area">Select an area</string>
+    <string name="recenter_region">Center map on region</string>
+    <string name="recenter_area">Center map on area</string>
     <string name="friends_title">Friends</string>
+    <plurals name="friends_added">
+        <item quantity="one">%d added</item>
+        <item quantity="other">%d added</item>
+    </plurals>
     <string name="friends_empty">Add at least two friends to compare venues.</string>
     <string name="add_friend">Add a friend</string>
     <string name="remove_friend">Remove %1$s</string>

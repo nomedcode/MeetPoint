@@ -301,8 +301,7 @@ class MeetupViewModelTest {
     @Test
     fun friendColorsDifferFromTheWinnerInBothThemes() {
         assertEquals(6, replayColors.toSet().size)
-        assertFalse(Color(0xFF1251FE) in replayColors)
-        assertFalse(Color(0xFFA8BFFF) in replayColors)
+        for (winner in listOf(0xFF003DCC, 0xFF1052FF, 0xFFB8C4FF)) assertFalse(Color(winner) in replayColors)
     }
 
     @Test

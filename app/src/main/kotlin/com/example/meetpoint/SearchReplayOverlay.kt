@@ -32,10 +32,10 @@ internal const val REPLAY_BUCKETS = 30
  */
 internal const val SPREAD_ROAD_LIMIT = 200_000L
 
-// None of these match the winner's primary blue (#1251FE light, #A8BFFF dark).
+// The first four are the DESIGN.md route colors; none match the winner's blues (#003DCC, #1052FF, #B8C4FF).
 internal val replayColors = listOf(
-    Color(0xFF8F6A00), Color(0xFFC44500), Color(0xFF7B3FB2),
-    Color(0xFF00835A), Color(0xFFC12E67), Color(0xFF007D99),
+    Color(0xFF9C6B00), Color(0xFFD9531E), Color(0xFF7B3FE4),
+    Color(0xFF0E8A5D), Color(0xFFC12E67), Color(0xFF007D99),
 )
 
 /**
