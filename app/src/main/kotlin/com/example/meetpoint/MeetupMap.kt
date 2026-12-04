@@ -10,17 +10,17 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,7 +40,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
@@ -131,6 +133,8 @@ internal data class ResultsPanelContent(val expanded: Boolean, val venues: List<
 internal data class MapPanelInset(val height: Dp, val results: ResultsPanelContent? = null)
 internal val LocalMapPanelInset = staticCompositionLocalOf { MapPanelInset(0.dp) }
 
+internal data class MapNotice(@StringRes val message: Int, val retry: (() -> Unit)? = null)
+
 @Composable
 internal fun MeetupMap(
     scene: MapScene,
@@ -140,6 +144,7 @@ internal fun MeetupMap(
     onReplayFailed: (ReplayState.Playing) -> Unit = {},
     buildBuckets: (ReplayDisplay, () -> Unit) -> String? = ::buildReplayBuckets,
     onReplayFinished: (ReplayState.Playing) -> Unit = {},
+    onMapNotice: ((MapNotice?) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -159,7 +164,9 @@ internal fun MeetupMap(
 
     if (stringResource(R.string.mapbox_access_token).isBlank() && styleUrl == null) {
         LaunchedEffect(scene.playback) { scene.playback?.let(replayFailed) }
-        MapViewport(inset, unavailable = true)
+        val notice = MapNotice(R.string.map_unavailable)
+        SideEffect { onMapNotice?.invoke(notice) }
+        MapViewport(inset, notice.takeIf { onMapNotice == null })
         return
     }
 
@@ -184,6 +191,7 @@ internal fun MeetupMap(
     var failed by remember(view) { mutableStateOf(false) }
     var offline by remember(view) { mutableStateOf(false) }
     var reload by remember(view) { mutableStateOf(0) }
+    val retry: () -> Unit = remember(view) { { reload++ } }
     var viewSize by remember(view) { mutableStateOf(IntSize.Zero) }
 
     DisposableEffect(view) {
@@ -428,7 +436,13 @@ internal fun MeetupMap(
         }
     }
 
-    MapViewport(inset, unavailable = failed || offline, loading = style == null, retry = { reload++ }) {
+    val notice = when {
+        failed || offline -> MapNotice(R.string.map_unavailable, retry)
+        style == null -> MapNotice(R.string.map_loading)
+        else -> null
+    }
+    SideEffect { onMapNotice?.invoke(notice) }
+    MapViewport(inset, notice.takeIf { onMapNotice == null }) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().onSizeChanged { viewSize = it })
     }
 }
@@ -436,13 +450,12 @@ internal fun MeetupMap(
 @Composable
 private fun MapViewport(
     inset: Dp,
-    unavailable: Boolean,
-    loading: Boolean = false,
-    retry: (() -> Unit)? = null,
+    notice: MapNotice?,
     content: @Composable () -> Unit = {},
 ) {
     val description = stringResource(R.string.map_description)
     val uriHandler = LocalUriHandler.current
+    val attributionClearance = if (LocalDensity.current.fontScale >= 1.3f) 52.dp else 40.dp
     val attributionAlignment = if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
         Alignment.BottomCenter
     } else {
@@ -451,17 +464,13 @@ private fun MapViewport(
     Box(Modifier.fillMaxSize().testTag("meetup-map").semantics { contentDescription = description }) {
         content()
         Box(Modifier.fillMaxSize().padding(bottom = inset)) {
-            if (unavailable) {
-                Row(
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp)
-                        .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    MapNote(R.string.map_unavailable, Modifier)
-                    if (retry != null) TextButton(onClick = retry) { Text(stringResource(R.string.try_again)) }
+            if (notice != null) {
+                val position = if (notice.message == R.string.map_loading) {
+                    Modifier.align(Alignment.Center)
+                } else {
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = attributionClearance)
                 }
-            } else if (loading) {
-                MapNote(R.string.map_loading, Modifier.align(Alignment.Center))
+                MapNoticeContent(notice, position.padding(horizontal = 8.dp).widthIn(max = 360.dp))
             }
             Text(
                 stringResource(R.string.map_attribution),
@@ -482,12 +491,20 @@ private fun MapViewport(
 }
 
 @Composable
-private fun MapNote(@StringRes text: Int, modifier: Modifier) {
-    Text(
-        stringResource(text),
-        modifier = modifier.background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    )
+internal fun MapNoticeContent(notice: MapNotice, modifier: Modifier = Modifier) {
+    if (notice.message == R.string.map_loading) {
+        Text(
+            stringResource(notice.message),
+            modifier = modifier.background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.medium)
+                .padding(horizontal = 16.dp, vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    } else {
+        val retry = notice.retry
+        StatusBanner(
+            stringResource(notice.message), modifier,
+            action = if (retry != null) ({ StatusAction(R.string.try_again, "retry-map", retry) }) else null,
+        )
+    }
 }
 
 private fun standardStyle(light: Boolean): String {

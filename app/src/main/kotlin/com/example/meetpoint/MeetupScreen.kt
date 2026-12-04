@@ -50,6 +50,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -70,12 +71,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -135,21 +139,23 @@ internal fun MeetupScreen(
     requestLocation: () -> Unit,
     openDirections: (PointE6) -> Unit,
     modifier: Modifier = Modifier,
-    mapContent: MapContent = { scene, tapMap, selectVenue ->
-        MeetupMap(
-            scene, tapMap, selectVenue,
-            onReplayFailed = model::replayFailed, onReplayFinished = model::replayFinished,
-        )
-    },
+    mapContent: MapContent? = null,
 ) {
     val screen = model.state.collectAsStateWithLifecycle().value
     val showingResults = screen is MeetupState.Results
+    val editingStart = screen is MeetupState.Draft && !screen.modeOnly
+    val density = LocalDensity.current
+    val largeText = density.fontScale >= 1.3f
+    val keyboardHeight = WindowInsets.ime.getBottom(density)
+    val placeSearch = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var draftMapNotice by remember(editingStart) { mutableStateOf<MapNotice?>(null) }
     var venuesExpanded by rememberSaveable(showingResults) { mutableStateOf(false) }
     var recenter by remember { mutableIntStateOf(0) }
     // The top search field collapses the sheet so its results and the keyboard both fit.
     var searchFocused by remember(screen is MeetupState.Draft) { mutableStateOf(false) }
     // A field keeps focus after Back hides the keyboard, so the form returns as soon as the keyboard closes.
-    val searching = searchFocused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val searching = searchFocused && keyboardHeight > 0
     val scene = when (screen) {
         MeetupState.Home -> MapScene(city = null)
         is MeetupState.Friends -> MapScene(screen.city, friends = screen.friends)
@@ -179,9 +185,13 @@ internal fun MeetupScreen(
     }
     MapWithPanel(
         resultsPanel = scene.resultsPanelContent,
+        reserveCompactMap = editingStart || screen is MeetupState.Friends,
         mapControlsHeight = when {
-            screen !is MeetupState.Results || !venuesExpanded -> 132.dp
-            screen.replay == ReplayState.Loading || screen.replay == ReplayState.Failed -> 132.dp
+            editingStart -> if (largeText) 148.dp else 128.dp
+            screen is MeetupState.Friends -> if (largeText) 176.dp else 148.dp
+            screen !is MeetupState.Results -> 132.dp
+            screen.replay != ReplayState.Off -> if (largeText) 176.dp else 132.dp
+            !venuesExpanded -> 132.dp
             // Leave room for the 48 dp replay chip and its padding in short windows.
             else -> 108.dp
         },
@@ -190,8 +200,16 @@ internal fun MeetupScreen(
             is MeetupState.Draft -> 0.72f
             is MeetupState.Results -> 0.75f
         },
-        map = {
-            mapContent(scene, model::tapMap, model::selectVenue)
+        map = { locationInPanel ->
+            if (mapContent != null) {
+                mapContent(scene, model::tapMap, model::selectVenue)
+            } else {
+                MeetupMap(
+                    scene, model::tapMap, model::selectVenue,
+                    onReplayFailed = model::replayFailed, onReplayFinished = model::replayFinished,
+                    onMapNotice = if (editingStart) ({ draftMapNotice = it }) else null,
+                )
+            }
             when (screen) {
                 MeetupState.Home -> Row(
                     Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(16.dp).fillMaxWidth(),
@@ -214,8 +232,8 @@ internal fun MeetupScreen(
                 is MeetupState.Draft -> if (screen.modeOnly) {
                     MapBackButton(model::back, Modifier.align(Alignment.TopStart))
                 } else {
-                    DraftSearchBar(screen, model, { searchFocused = it }, Modifier.align(Alignment.TopCenter))
-                    if (!searching) {
+                    DraftSearchBar(screen, model, placeSearch, { searchFocused = it }, Modifier.align(Alignment.TopCenter))
+                    if (!searching && !locationInPanel) {
                         MapPill(
                             R.drawable.ic_my_location, R.string.current_location, requestLocation,
                             enabled = screen.operation != DraftOperation.SNAP,
@@ -233,14 +251,21 @@ internal fun MeetupScreen(
                 }
             }
         },
-        panel = { compactKeyboard ->
+        panel = { compactKeyboard, locationInPanel ->
             when (screen) {
                 MeetupState.Home -> HomePanel(model::selectArea, compactKeyboard)
                 is MeetupState.Friends -> FriendsPanel(screen, model, compactKeyboard)
                 is MeetupState.Draft -> if (screen.modeOnly) {
                     ModePanel(screen, model, compactKeyboard)
                 } else {
-                    DraftPanel(screen, model, compactKeyboard, collapsed = searching)
+                    DraftPanel(
+                        screen, model, compactKeyboard,
+                        collapsed = searching, mapNotice = draftMapNotice,
+                        onCurrentLocation = requestLocation.takeIf { locationInPanel },
+                    ) {
+                        placeSearch.requestFocus()
+                        keyboard?.show()
+                    }
                 }
                 is MeetupState.Results -> ResultsPanel(
                     screen, model, openDirections, compactKeyboard, venuesExpanded, { venuesExpanded = it },
@@ -328,14 +353,69 @@ private fun FriendsPanel(screen: MeetupState.Friends, model: MeetupViewModel, co
                     }
                 }
             }
-            if (screen.friends.size < 2) SecondaryText(stringResource(R.string.friends_empty))
+            when (screen.friends.size) {
+                0 -> EmptyFriendsCard()
+                1 -> SecondaryText(stringResource(R.string.friends_empty))
+            }
             if (!screen.canAddFriend) SecondaryText(stringResource(R.string.friends_limit, MAX_FRIENDS))
         },
         action = {
-            SecondaryButton(R.string.add_friend, model::openAddFriend, "open-add-friend", enabled = screen.canAddFriend)
-            PrimaryButton(R.string.compare_venues, model::showResults, "compare-venues", enabled = screen.friends.size >= 2)
+            FriendsActions(screen, model)
         },
     )
+}
+
+@Composable
+private fun FriendsActions(screen: MeetupState.Friends, model: MeetupViewModel) {
+    val add: @Composable () -> Unit = {
+        if (screen.friends.isEmpty()) {
+            PrimaryButton(R.string.add_friend, model::openAddFriend, "open-add-friend")
+        } else {
+            SecondaryButton(R.string.add_friend, model::openAddFriend, "open-add-friend", enabled = screen.canAddFriend)
+        }
+    }
+    val compare: @Composable () -> Unit = {
+        PrimaryButton(R.string.compare_venues, model::showResults, "compare-venues", enabled = screen.friends.size >= 2)
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth >= 600.dp) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) { add() }
+                Box(Modifier.weight(1f)) { compare() }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                add()
+                compare()
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyFriendsCard() {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth().testTag("empty-friends"),
+        shape = MaterialTheme.shapes.medium,
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(
+                modifier = Modifier.size(40.dp),
+                shape = CircleShape,
+                color = colors.surfaceContainerLowest,
+                border = BorderStroke(1.dp, colors.outlineVariant),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(painterResource(R.drawable.ic_group_add), null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
+                }
+            }
+            Text(stringResource(R.string.no_friends_added), style = MaterialTheme.typography.titleMedium)
+            SecondaryText(stringResource(R.string.empty_friends_guidance))
+        }
+    }
 }
 
 @Composable
@@ -344,9 +424,13 @@ private fun DraftPanel(
     model: MeetupViewModel,
     compactKeyboard: Boolean,
     collapsed: Boolean,
+    mapNotice: MapNotice?,
+    onCurrentLocation: (() -> Unit)?,
+    onSearchPlaces: () -> Unit,
 ) {
     // Only saving locks the form; a search or location request is replaced by the next input.
     val editable = draft.operation != DraftOperation.SNAP
+    val mapUnavailable = mapNotice?.message == R.string.map_unavailable
     MeetupPanel(
         compactKeyboard = compactKeyboard,
         content = {
@@ -356,13 +440,27 @@ private fun DraftPanel(
                     style = MaterialTheme.typography.headlineLarge,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    stringResource(R.string.tap_map_to_adjust),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (!mapUnavailable) {
+                    Text(
+                        stringResource(R.string.tap_map_to_adjust),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (collapsed) return@MeetupPanel
+            DraftMapControls(mapNotice, onCurrentLocation, editable)
+            if (draft.notice == MeetupNotice.LOCATION_DENIED) {
+                StatusBanner(
+                    stringResource(
+                        if (mapUnavailable) R.string.location_denied_map_unavailable
+                        else R.string.location_denied,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    StatusAction(R.string.search_places, "search-after-location-denied", onSearchPlaces)
+                }
+            }
             val nameLabel = stringResource(R.string.friend_name)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 SectionLabel(R.string.friend_name)
@@ -379,7 +477,10 @@ private fun DraftPanel(
                         .semantics { contentDescription = nameLabel }.testTag("friend-name"),
                 )
             }
-            StartSummary(draft.start)
+            StartSummary(
+                draft.start,
+                if (mapUnavailable) R.string.start_not_set_map_unavailable else R.string.start_not_set,
+            )
             Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 roadModes.forEach { mode ->
                     ModeCard(
@@ -399,6 +500,33 @@ private fun DraftPanel(
             }
         },
     )
+}
+
+@Composable
+private fun DraftMapControls(notice: MapNotice?, onCurrentLocation: (() -> Unit)?, enabled: Boolean) {
+    if (onCurrentLocation == null) {
+        notice?.let { MapNoticeContent(it, Modifier.fillMaxWidth()) }
+        return
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (notice != null && maxWidth >= 600.dp) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MapNoticeContent(notice, Modifier.weight(1f))
+                MapPill(
+                    R.drawable.ic_my_location, R.string.current_location, onCurrentLocation,
+                    enabled = enabled, modifier = Modifier.testTag("current-location"),
+                )
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                notice?.let { MapNoticeContent(it, Modifier.fillMaxWidth()) }
+                SecondaryButton(R.string.current_location, onCurrentLocation, "current-location", enabled = enabled)
+            }
+        }
+    }
 }
 
 /** Screen 03: change one saved friend's mode; saving re-snaps their unchanged start for that mode. */
@@ -446,7 +574,7 @@ private fun DraftStatus(draft: MeetupState.Draft) {
             },
         )
     }
-    draft.notice?.let { NoticeText(it, draft.city) }
+    draft.notice?.takeUnless { it == MeetupNotice.LOCATION_DENIED }?.let { NoticeText(it, draft.city) }
 }
 
 /** The Concept C search bar over the map, with local results dropping down beneath it. */
@@ -454,6 +582,7 @@ private fun DraftStatus(draft: MeetupState.Draft) {
 private fun DraftSearchBar(
     draft: MeetupState.Draft,
     model: MeetupViewModel,
+    focusRequester: FocusRequester,
     onFocusChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -485,6 +614,7 @@ private fun DraftSearchBar(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { model.searchPlaces() }),
                 modifier = Modifier.weight(1f)
+                    .focusRequester(focusRequester)
                     .onFocusChanged { onFocusChange(it.isFocused) }
                     .semantics { contentDescription = searchLabel }
                     .testTag("place-query"),
@@ -514,7 +644,7 @@ private fun DraftSearchBar(
 }
 
 @Composable
-private fun StartSummary(start: StartPoint?) {
+private fun StartSummary(start: StartPoint?, @StringRes hint: Int) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth()
@@ -538,7 +668,7 @@ private fun StartSummary(start: StartPoint?) {
                 color = colors.onSurfaceVariant,
             )
             Text(
-                start?.let { startLabel(it) } ?: stringResource(R.string.start_not_set),
+                start?.let { startLabel(it) } ?: stringResource(hint),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (start == null) colors.onSurfaceVariant else colors.onSurface,
             )
@@ -675,17 +805,25 @@ private fun ResultsPanel(
                     }
                 }
             }
+            results.notice?.let { notice ->
+                StatusBanner(
+                    noticeMessage(notice, results.city),
+                    modifier = Modifier.fillMaxWidth(),
+                    error = notice == MeetupNotice.LOAD_FAILED,
+                ) {
+                    when (notice) {
+                        MeetupNotice.NO_CATEGORY_RESULTS -> StatusAction(R.string.show_all_categories, "show-all-categories") {
+                            model.setCategory(null)
+                        }
+                        MeetupNotice.NO_REACHABLE_VENUE -> StatusAction(R.string.edit_friends, "edit-friends", model::back)
+                        MeetupNotice.LOAD_FAILED -> StatusAction(R.string.try_again, "try-again", model::retryResults)
+                        else -> Unit
+                    }
+                }
+            }
         },
         action = if (expanded || selected != null) ({
             if (results.busy) Busy(R.string.ranking_venues)
-            results.notice?.let { notice ->
-                NoticeText(notice, results.city)
-                when (notice) {
-                    MeetupNotice.NO_REACHABLE_VENUE -> SecondaryButton(R.string.edit_friends, model::back, "edit-friends")
-                    MeetupNotice.LOAD_FAILED -> SecondaryButton(R.string.try_again, model::retryResults, "try-again")
-                    else -> Unit
-                }
-            }
             if (selected != null) {
                 if (expanded) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -783,8 +921,9 @@ private fun ResultsPanelHeader(
 private fun MapWithPanel(
     maxPanelFraction: Float,
     mapControlsHeight: Dp,
-    map: @Composable BoxScope.() -> Unit,
-    panel: @Composable (compactKeyboard: Boolean) -> Unit,
+    reserveCompactMap: Boolean,
+    map: @Composable BoxScope.(locationInPanel: Boolean) -> Unit,
+    panel: @Composable (compactKeyboard: Boolean, locationInPanel: Boolean) -> Unit,
     modifier: Modifier,
     resultsPanel: ResultsPanelContent?,
 ) = BoxWithConstraints(modifier) {
@@ -793,6 +932,10 @@ private fun MapWithPanel(
     val statusBars = WindowInsets.statusBars
     val density = LocalDensity.current
     val windowHeight = constraints.maxHeight
+    // Below this height the draft's search bar and map-edge location button can overlap.
+    val locationInPanel = with(density) {
+        windowHeight - ime.getBottom(this) < 680.dp.roundToPx() || fontScale >= 1.3f
+    }
     var panelInset by remember(fullMap) { mutableStateOf(MapPanelInset(if (fullMap) 0.dp else PanelOverlap)) }
     val compactKeyboard by remember(ime, density, windowHeight) {
         derivedStateOf {
@@ -806,16 +949,16 @@ private fun MapWithPanel(
         contents = listOf(
             {
                 CompositionLocalProvider(LocalMapPanelInset provides panelInset) {
-                    Box(Modifier.fillMaxSize(), content = map)
+                    Box(Modifier.fillMaxSize()) { map(locationInPanel) }
                 }
             },
             {
                 if (fullMap) {
                     Box(propagateMinConstraints = true) {
-                        panel(compactKeyboard)
+                        panel(compactKeyboard, locationInPanel)
                     }
                 } else {
-                    panel(compactKeyboard)
+                    panel(compactKeyboard, locationInPanel)
                 }
             },
         ),
@@ -826,11 +969,13 @@ private fun MapWithPanel(
         val visibleHeight = height - imeBottom
         val fractionLimit = (visibleHeight * maxPanelFraction).roundToInt()
         val mapControlsSpace = statusBars.getTop(this) + mapControlsHeight.roundToPx()
-        val resultsLimit = (visibleHeight - mapControlsSpace).coerceAtLeast(visibleHeight / 2)
+        val mapControlsLimit = (visibleHeight - mapControlsSpace).coerceAtLeast(visibleHeight / 2)
         val visibleLimit = if (compactKeyboard) {
             maxOf(fractionLimit, visibleHeight - statusBars.getTop(this))
+        } else if (fullMap || (reserveCompactMap && locationInPanel && imeBottom == 0)) {
+            minOf(fractionLimit, mapControlsLimit)
         } else {
-            if (fullMap) minOf(fractionLimit, resultsLimit) else fractionLimit
+            fractionLimit
         }
         val panelLimit = visibleLimit + imeBottom
         val panelPlaceable = panelParts.first().measure(Constraints(minWidth = width, maxWidth = width, maxHeight = panelLimit))
@@ -989,10 +1134,11 @@ private fun BrandChip() {
 private fun ReplayMapControls(results: MeetupState.Results, onVisualize: () -> Unit, modifier: Modifier) {
     val enabled = results.replay == ReplayState.Off || results.replay == ReplayState.Failed
     val colors = MaterialTheme.colorScheme
+    val maxWidth = if (LocalDensity.current.fontScale >= 1.3f) 328.dp else 264.dp
     Column(
         modifier.statusBarsPadding()
-            .padding(start = 80.dp, top = 16.dp, end = 16.dp, bottom = LocalMapPanelInset.current.height + 40.dp)
-            .widthIn(max = 264.dp),
+            .padding(start = 80.dp, top = 16.dp, end = 16.dp, bottom = LocalMapPanelInset.current.height)
+            .widthIn(max = maxWidth),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1024,7 +1170,7 @@ private fun ReplayMapControls(results: MeetupState.Results, onVisualize: () -> U
                 )
             }
         }
-        if (results.replay == ReplayState.Loading || results.replay == ReplayState.Failed) {
+        if (results.replay != ReplayState.Off) {
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 shadowElevation = 4.dp,
@@ -1035,9 +1181,11 @@ private fun ReplayMapControls(results: MeetupState.Results, onVisualize: () -> U
                         Busy(R.string.preparing_replay)
                     } else {
                         Text(
-                            stringResource(R.string.replay_failed),
+                            stringResource(if (results.replay == ReplayState.Failed) R.string.replay_failed else R.string.replay_playing),
                             style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            modifier = Modifier.testTag(
+                                if (results.replay == ReplayState.Failed) "replay-failed" else "replay-playing",
+                            ).semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                 }
@@ -1369,24 +1517,69 @@ private fun Busy(@StringRes label: Int) {
 
 @Composable
 private fun NoticeText(notice: MeetupNotice, city: City) {
-    val text = when (notice) {
-        MeetupNotice.LOCATION_DENIED -> stringResource(R.string.location_denied)
-        MeetupNotice.LOCATION_UNAVAILABLE -> stringResource(R.string.location_unavailable)
-        MeetupNotice.OUTSIDE_AREA -> stringResource(R.string.outside_area, cityName(city))
-        MeetupNotice.GEOCODER_UNAVAILABLE -> stringResource(R.string.geocoder_unavailable)
-        MeetupNotice.PLACE_NOT_FOUND -> stringResource(R.string.place_not_found)
-        MeetupNotice.NAME_REQUIRED -> stringResource(R.string.name_required)
-        MeetupNotice.START_REQUIRED -> stringResource(R.string.start_required)
-        MeetupNotice.NO_ROAD -> stringResource(R.string.no_road)
-        MeetupNotice.LOAD_FAILED -> stringResource(R.string.load_failed)
-        MeetupNotice.NO_CATEGORY_RESULTS -> stringResource(R.string.no_category_results)
-        MeetupNotice.NO_REACHABLE_VENUE -> stringResource(R.string.no_reachable_venue)
-    }
     Text(
-        text,
+        noticeMessage(notice, city),
         color = MaterialTheme.colorScheme.error,
         modifier = Modifier.testTag("notice").semantics { liveRegion = LiveRegionMode.Polite },
     )
+}
+
+@Composable
+private fun noticeMessage(notice: MeetupNotice, city: City): String = when (notice) {
+    MeetupNotice.LOCATION_DENIED -> stringResource(R.string.location_denied)
+    MeetupNotice.LOCATION_UNAVAILABLE -> stringResource(R.string.location_unavailable)
+    MeetupNotice.OUTSIDE_AREA -> stringResource(R.string.outside_area, cityName(city))
+    MeetupNotice.GEOCODER_UNAVAILABLE -> stringResource(R.string.geocoder_unavailable)
+    MeetupNotice.PLACE_NOT_FOUND -> stringResource(R.string.place_not_found)
+    MeetupNotice.NAME_REQUIRED -> stringResource(R.string.name_required)
+    MeetupNotice.START_REQUIRED -> stringResource(R.string.start_required)
+    MeetupNotice.NO_ROAD -> stringResource(R.string.no_road)
+    MeetupNotice.LOAD_FAILED -> stringResource(R.string.load_failed)
+    MeetupNotice.NO_CATEGORY_RESULTS -> stringResource(R.string.no_category_results)
+    MeetupNotice.NO_REACHABLE_VENUE -> stringResource(R.string.no_reachable_venue)
+}
+
+@Composable
+internal fun StatusBanner(
+    message: String,
+    modifier: Modifier = Modifier,
+    error: Boolean = true,
+    action: (@Composable () -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+        color = if (error) colors.errorContainer else colors.surfaceContainerLow,
+        contentColor = if (error) colors.onErrorContainer else colors.onSurfaceVariant,
+        border = BorderStroke(1.dp, if (error) colors.error else colors.outlineVariant),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (error) Icon(painterResource(R.drawable.ic_error), null, Modifier.size(20.dp))
+            Text(
+                message,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f, fill = false).testTag("notice")
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            if (action != null) Box(Modifier.weight(1f, fill = false)) { action() }
+        }
+    }
+}
+
+@Composable
+internal fun StatusAction(@StringRes label: Int, tag: String, onClick: () -> Unit) {
+    TextButton(
+        onClick,
+        modifier = Modifier.heightIn(min = 48.dp).testTag(tag),
+        colors = ButtonDefaults.textButtonColors(contentColor = LocalContentColor.current),
+    ) {
+        Text(stringResource(label))
+    }
 }
 
 @Composable

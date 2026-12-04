@@ -17,6 +17,8 @@
         <item quantity="other">%d added</item>
     </plurals>
     <string name="friends_empty">Add at least two friends to compare venues.</string>
+    <string name="no_friends_added">No friends added yet</string>
+    <string name="empty_friends_guidance">Add at least two friends with their starting points and travel modes to compare venues.</string>
     <string name="add_friend">Add a friend</string>
     <string name="remove_friend">Remove %1$s</string>
     <string name="friend_name">Friend’s name</string>
@@ -27,6 +29,7 @@
     <string name="tap_map_to_adjust">Tap map to adjust</string>
     <string name="pick_start">Starting point</string>
     <string name="start_not_set">Search, tap the map or use your location</string>
+    <string name="start_not_set_map_unavailable">Search or use your location</string>
     <string name="coordinates">%1$.5f / %2$.5f</string>
     <string name="travel_mode">Travel mode</string>
     <string name="travel_mode_description">Choose how %1$s travels from %2$s. This updates route speed and fairness.</string>
@@ -48,9 +51,11 @@
     <string name="hide_venues">Hide venues</string>
     <string name="visualize_search">Visualize search</string>
     <string name="preparing_replay">Preparing search replay</string>
-    <string name="replay_failed">Could not prepare replay. Tap Visualize search to try again.</string>
+    <string name="replay_playing">Replaying search</string>
+    <string name="replay_failed">Replay failed. Try again.</string>
     <string name="venue_category">Venue category</string>
     <string name="all_categories">All categories</string>
+    <string name="show_all_categories">Show all categories</string>
     <string name="category_mall">Mall</string>
     <string name="category_cafe">Café</string>
     <string name="category_restaurant">Restaurant</string>
@@ -82,6 +87,7 @@
     </plurals>
     <string name="cancel_search">Cancel search</string>
     <string name="location_denied">Location permission was denied. Search for a place or tap the map.</string>
+    <string name="location_denied_map_unavailable">Location permission was denied. Search for a starting point.</string>
     <string name="location_unavailable">Current location is unavailable. Search for a place or tap the map.</string>
     <string name="outside_area">Choose a starting point inside %1$s.</string>
     <string name="geocoder_unavailable">Online address search is unavailable. Try a local place name or tap the map.</string>

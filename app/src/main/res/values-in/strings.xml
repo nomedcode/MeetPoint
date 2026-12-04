@@ -13,6 +13,8 @@
         <item quantity="other">%d ditambahkan</item>
     </plurals>
     <string name="friends_empty">Tambahkan minimal dua teman untuk membandingkan tempat.</string>
+    <string name="no_friends_added">Belum ada teman yang ditambahkan</string>
+    <string name="empty_friends_guidance">Tambahkan minimal dua teman beserta titik awal dan moda transportasinya untuk membandingkan tempat.</string>
     <string name="add_friend">Tambah teman</string>
     <string name="remove_friend">Hapus %1$s</string>
     <string name="friend_name">Nama teman</string>
@@ -23,6 +25,7 @@
     <string name="tap_map_to_adjust">Ketuk peta untuk mengubah</string>
     <string name="pick_start">Titik awal</string>
     <string name="start_not_set">Cari, ketuk peta, atau gunakan lokasi Anda</string>
+    <string name="start_not_set_map_unavailable">Cari tempat atau gunakan lokasi Anda</string>
     <string name="coordinates">%1$.5f / %2$.5f</string>
     <string name="travel_mode">Moda transportasi</string>
     <string name="travel_mode_description">Pilih cara %1$s berangkat dari %2$s. Ini memengaruhi kecepatan rute dan keadilan.</string>
@@ -44,9 +47,11 @@
     <string name="hide_venues">Sembunyikan tempat</string>
     <string name="visualize_search">Visualisasikan pencarian</string>
     <string name="preparing_replay">Menyiapkan tayangan pencarian</string>
-    <string name="replay_failed">Tayangan gagal disiapkan. Ketuk Visualisasikan pencarian untuk mencoba lagi.</string>
+    <string name="replay_playing">Menayangkan pencarian</string>
+    <string name="replay_failed">Tayangan gagal. Coba lagi.</string>
     <string name="venue_category">Kategori tempat</string>
     <string name="all_categories">Semua kategori</string>
+    <string name="show_all_categories">Tampilkan semua kategori</string>
     <string name="category_mall">Mal</string>
     <string name="category_cafe">Kafe</string>
     <string name="category_restaurant">Restoran</string>
@@ -76,6 +81,7 @@
     </plurals>
     <string name="cancel_search">Batalkan pencarian</string>
     <string name="location_denied">Izin lokasi ditolak. Cari tempat atau ketuk peta.</string>
+    <string name="location_denied_map_unavailable">Izin lokasi ditolak. Cari titik awal.</string>
     <string name="location_unavailable">Lokasi saat ini tidak tersedia. Cari tempat atau ketuk peta.</string>
     <string name="outside_area">Pilih titik awal di dalam area %1$s.</string>
     <string name="geocoder_unavailable">Pencarian alamat online tidak tersedia. Coba nama tempat setempat atau ketuk peta.</string>

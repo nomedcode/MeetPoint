@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -47,6 +48,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -93,6 +95,7 @@ import com.mapbox.maps.ScreenBox
 import com.mapbox.maps.ScreenCoordinate
 import com.mapbox.maps.Style
 import com.mapbox.maps.extension.style.layers.addLayer
+import com.mapbox.maps.extension.style.layers.generated.CircleLayer
 import com.mapbox.maps.extension.style.layers.generated.LineLayer
 import com.mapbox.maps.extension.style.layers.getLayer
 import com.mapbox.maps.extension.style.sources.addSource
@@ -177,6 +180,121 @@ class MeetupFlowTest {
         compose.onNodeWithText(context.getString(R.string.map_unavailable)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.map_attribution)).assertIsDisplayed()
         compose.runOnIdle { assertNull(findMap(root.get())) }
+    }
+
+    @Test
+    fun tokenFreeDraftKeepsMapNoticeClearOfCurrentLocation() {
+        assumeTrue(context.getString(R.string.mapbox_access_token).isBlank())
+        val model = MeetupViewModel(FakeData())
+        compose.setContent {
+            MeetPointTheme { MeetupScreen(model, requestLocation = model::locationDenied, openDirections = {}) }
+        }
+        compose.runOnIdle { model.selectArea(City.BANDUNG) }
+        val noticeText = context.getString(R.string.map_unavailable)
+        val friendsNotice = compose.onNodeWithText(noticeText).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val friendsAttribution = compose.onNodeWithText(context.getString(R.string.map_attribution))
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("Map notice must stay clear of attribution", !friendsNotice.overlaps(friendsAttribution))
+        val changeArea = compose.onNodeWithText(context.getString(R.string.change_area)).assertIsDisplayed()
+        val recenter = compose.onNodeWithTag("recenter").assertIsDisplayed()
+        assertTrue(
+            "Recenter must stay clear of Change area",
+            !changeArea.fetchSemanticsNode().boundsInRoot.overlaps(recenter.fetchSemanticsNode().boundsInRoot),
+        )
+        compose.runOnIdle { model.openAddFriend() }
+        val notice = compose.onNodeWithText(noticeText).assertIsDisplayed()
+        assertTrue(
+            "Friends must display the complete map notice",
+            friendsNotice.height + 1f >= notice.fetchSemanticsNode().boundsInRoot.height,
+        )
+        val attribution = compose.onNodeWithText(context.getString(R.string.map_attribution)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.tap_map_to_adjust)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.start_not_set)).assertDoesNotExist()
+        val location = compose.onNodeWithTag("current-location").assertIsDisplayed()
+        val locationBounds = location.fetchSemanticsNode().boundsInRoot
+        val searchBounds = compose.onNodeWithTag("place-query").fetchSemanticsNode().boundsInRoot
+        assertTrue(
+            "Place search must leave the map attribution visible",
+            !searchBounds.overlaps(attribution.fetchSemanticsNode().boundsInRoot),
+        )
+        assertTrue(
+            "Map unavailable and place search must stay clear of Current location",
+            !notice.fetchSemanticsNode().boundsInRoot.overlaps(locationBounds) && !searchBounds.overlaps(locationBounds),
+        )
+        location.performTouchInput { click() }
+        compose.onNodeWithTag("search-after-location-denied").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithTag("place-query").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.Focused, true),
+        )
+    }
+
+    @Test
+    fun emptyFriendsOffersAddAndEnablesCompareAfterTwoFriends() {
+        val source = FakeData()
+        val model = MeetupViewModel(source)
+        compose.setContent {
+            MeetPointTheme { MeetupScreen(model, requestLocation = {}, openDirections = {}, mapContent = { _, _, _ -> }) }
+        }
+        compose.runOnIdle { model.selectArea(City.BANDUNG) }
+        compose.onNodeWithTag("empty-friends").assertIsDisplayed()
+        compose.onNodeWithTag("compare-venues").assertIsNotEnabled()
+        compose.onNodeWithTag("open-add-friend").assertIsEnabled().performClick()
+        compose.runOnIdle {
+            model.setName("Dewi")
+            model.tapMap(source.start)
+            model.addFriend()
+        }
+        compose.onNodeWithTag("empty-friends").assertDoesNotExist()
+        compose.onNodeWithTag("compare-venues").assertIsNotEnabled()
+        compose.runOnIdle {
+            model.openAddFriend()
+            model.setName("Rafi")
+            model.tapMap(source.start)
+            model.addFriend()
+        }
+        compose.onNodeWithTag("compare-venues").assertIsEnabled()
+    }
+
+    @Test
+    fun failedAndEmptyResultsOfferRecoveryWithThePanelCollapsedOrExpanded() {
+        val source = FakeData()
+        val model = MeetupViewModel(source)
+        compose.setContent {
+            MeetPointTheme { MeetupScreen(model, requestLocation = {}, openDirections = {}, mapContent = { _, _, _ -> }) }
+        }
+        compose.runOnIdle {
+            model.selectArea(City.BANDUNG)
+            source.rankFails = true
+        }
+        addTestFriends(model, source)
+        compose.onNodeWithTag("compare-venues").performClick()
+        assertPoliteNotice(R.string.load_failed)
+        compose.runOnIdle { source.rankFails = false }
+        compose.onNodeWithTag("try-again").performClick()
+        compose.onNodeWithTag("directions").assertIsDisplayed()
+
+        compose.onNodeWithTag("results-panel-toggle").performClick()
+        compose.onNodeWithTag("category-picker").performClick()
+        compose.onNodeWithTag("category-MALL").performClick()
+        assertPoliteNotice(R.string.no_category_results)
+        compose.onNodeWithTag("results-panel-toggle").performClick()
+        compose.onNodeWithTag("show-all-categories").performClick()
+        compose.onNodeWithTag("directions").assertIsDisplayed()
+
+        compose.runOnIdle {
+            source.jointlyReachable = false
+            model.retryResults()
+        }
+        assertPoliteNotice(R.string.no_reachable_venue)
+        compose.onNodeWithTag("edit-friends").performClick()
+        compose.onNodeWithTag("compare-venues").assertIsEnabled()
+        compose.runOnIdle { assertEquals(2, (model.state.value as MeetupState.Friends).friends.size) }
+    }
+
+    private fun assertPoliteNotice(message: Int) {
+        compose.onNodeWithText(context.getString(message)).assertIsDisplayed().assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+        )
     }
 
     @Test
@@ -280,36 +398,49 @@ class MeetupFlowTest {
             drawn
         }
         val renderedBuckets = mutableSetOf<Int>()
+        val winnerPulsed = AtomicBoolean(false)
+        lateinit var pulseFrames: Cancelable
         compose.runOnUiThread {
+            pulseFrames = map.get().subscribeRenderFrameFinished {
+                val halo = map.get().style?.getLayer("meetup-halo") as? CircleLayer
+                if ((halo?.circleRadius ?: 0.0) > 22.0) winnerPulsed.set(true)
+            }
             map.get().setCamera(center, wideZoom)
             playback.value = ReplayState.Playing(if (spread) ReplayDisplay(replay, graph) else null)
         }
-        compose.waitUntil(30_000) {
-            val loaded = map.get()
-            var playing = false
-            var routesRestored = false
-            val visibleLayers = mutableListOf<String>()
-            val roads = renderedFeatures(loaded, visibleLayers) {
-                val style = loaded.style ?: return@renderedFeatures null
-                val layers = replayLayerIds().mapNotNull { style.getLayer(it) as? LineLayer }
-                playing = layers.isNotEmpty()
-                routesRestored = !playing && style.getSource(REPLAY_SOURCE) == null &&
-                    style.getLayer(WINNING_ROUTES_LAYER) != null
-                if (playing) {
-                    assertNull("Static routes stay hidden during playback", style.getLayer(WINNING_ROUTES_LAYER))
-                    assertEquals(wideZoom, loaded.cameraState.zoom, 0.01)
-                    layers.filter { it.lineOpacity == 1.0 }.mapTo(visibleLayers) { it.layerId }
-                } else if (routesRestored) {
-                    visibleLayers.add(WINNING_ROUTES_LAYER)
+        try {
+            compose.waitUntil(30_000) {
+                val loaded = map.get()
+                var playing = false
+                var routesRestored = false
+                val visibleLayers = mutableListOf<String>()
+                val roads = renderedFeatures(loaded, visibleLayers) {
+                    val style = loaded.style ?: return@renderedFeatures null
+                    val layers = replayLayerIds().mapNotNull { style.getLayer(it) as? LineLayer }
+                    playing = layers.isNotEmpty()
+                    routesRestored = !playing && style.getSource(REPLAY_SOURCE) == null &&
+                        style.getLayer(WINNING_ROUTES_LAYER) != null
+                    if (playing) {
+                        assertNull("Static routes stay hidden during playback", style.getLayer(WINNING_ROUTES_LAYER))
+                        assertEquals(wideZoom, loaded.cameraState.zoom, 0.01)
+                        layers.filter { it.lineOpacity == 1.0 }.mapTo(visibleLayers) { it.layerId }
+                    } else if (routesRestored) {
+                        val halo = style.getLayer("meetup-halo") as? CircleLayer
+                        assertEquals(22.0, halo?.circleRadius ?: 0.0, 0.01)
+                        visibleLayers.add(WINNING_ROUTES_LAYER)
+                    }
+                    if (visibleLayers.isEmpty()) return@renderedFeatures null
+                    val point = loaded.pixelForCoordinate(center)
+                    RectF(point.x.toFloat() - 30, point.y.toFloat() - 10, point.x.toFloat() + 30, point.y.toFloat() + 10)
                 }
-                if (visibleLayers.isEmpty()) return@renderedFeatures null
-                val point = loaded.pixelForCoordinate(center)
-                RectF(point.x.toFloat() - 30, point.y.toFloat() - 10, point.x.toFloat() + 30, point.y.toFloat() + 10)
+                if (playing) roads.forEach { renderedBuckets.add(it.getNumberProperty("t").toInt()) }
+                routesRestored && renderedBuckets.isNotEmpty() && roads.any { it.getNumberProperty("friend").toInt() == 0 }
             }
-            if (playing) roads.forEach { renderedBuckets.add(it.getNumberProperty("t").toInt()) }
-            routesRestored && renderedBuckets.isNotEmpty() && roads.any { it.getNumberProperty("friend").toInt() == 0 }
+        } finally {
+            compose.runOnUiThread { pulseFrames.cancel() }
         }
         assertTrue("Expected multiple rendered replay buckets before the final route, got $renderedBuckets", renderedBuckets.size > 1)
+        assertTrue("Winner halo expands before static routes are restored", winnerPulsed.get())
         compose.runOnUiThread { assertEquals(wideZoom, map.get().cameraState.zoom, 0.01) }
     }
 
@@ -565,12 +696,16 @@ class MeetupFlowTest {
         replayGate.complete(Unit)
         compose.waitUntil(5_000) { (model.state.value as? MeetupState.Results)?.replay is ReplayState.Playing }
         compose.onNodeWithText(context.getString(R.string.preparing_replay)).assertDoesNotExist()
+        compose.onNodeWithTag("replay-playing").assertIsDisplayed().assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+        )
         compose.onNodeWithText("Dewi").assertDoesNotExist()
         compose.onNodeWithText("Rafi").assertDoesNotExist()
         assertEquals(idleBounds, button.fetchSemanticsNode().boundsInRoot)
         compose.runOnIdle {
             model.replayFinished((model.state.value as MeetupState.Results).replay as ReplayState.Playing)
         }
+        compose.onNodeWithTag("replay-playing").assertDoesNotExist()
         compose.onNode(hasText("All at once:", substring = true)).assertDoesNotExist()
         compose.onNode(hasText("One by one:", substring = true)).assertDoesNotExist()
         assertEquals(idleBounds, button.fetchSemanticsNode().boundsInRoot)
@@ -1140,12 +1275,16 @@ class MeetupFlowTest {
         var replayGate: CompletableDeferred<Unit>? = null
         var rankGate: CompletableDeferred<Unit>? = null
         var streetGate: CompletableDeferred<Unit>? = null
+        var rankFails = false
+        var jointlyReachable = true
 
         override suspend fun lookup(city: City, query: String) = PlaceLookup(emptyList())
         override suspend fun currentLocation(): PointE6? = null
         override suspend fun snap(city: City, point: PointE6, mode: TravelMode) = Origin(0, mode)
         override suspend fun rank(city: City, friends: List<Origin>, categories: Set<VenueCategory>): SearchResult {
             rankGate?.await()
+            check(!rankFails)
+            if (!jointlyReachable) return SearchResult(emptyList(), 5, false)
             return SearchResult(listOf(restaurant, cafe).filter { it.venue.category in categories }, 5, true)
         }
         override suspend fun venueStreet(venue: Venue): String? {
