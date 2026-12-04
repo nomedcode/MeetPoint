@@ -6,6 +6,11 @@ plugins {
     alias(libs.plugins.kover)
 }
 
+val mapboxPublicToken = providers.environmentVariable("MAPBOX_PUBLIC_TOKEN").orElse("").get().trim()
+require(mapboxPublicToken.isEmpty() || mapboxPublicToken.matches(Regex("pk\\.[A-Za-z0-9._-]+"))) {
+    "MAPBOX_PUBLIC_TOKEN must be a public Mapbox token."
+}
+
 android {
     namespace = "com.example.meetpoint"
     compileSdk = 36
@@ -14,13 +19,21 @@ android {
         applicationId = "com.example.meetpoint"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        resValue("string", "mapbox_access_token", "")
+    }
+
+    buildTypes {
+        debug {
+            resValue("string", "mapbox_access_token", mapboxPublicToken)
+        }
     }
 
     buildFeatures {
         compose = true
+        resValues = true
     }
 
     compileOptions {
@@ -40,7 +53,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.maplibre.sdk)
+    implementation(libs.mapbox.sdk)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.foundation.layout)
     implementation(libs.compose.material3)

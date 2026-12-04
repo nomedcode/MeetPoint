@@ -43,6 +43,14 @@ class MeetupViewModelTest {
     private val station = StartPoint("Stasiun Bandung", bandung)
 
     @Test
+    fun tripMinutesSpansTheFastestAndSlowestRoundedEtas() {
+        val venue = ranked(1).venue
+        assertEquals(1..3, tripMinutes(RankedVenue(venue, listOf(120L, 121L, 60L))))
+        assertEquals(2..2, tripMinutes(RankedVenue(venue, listOf(61L, 120L))))
+        assertEquals(0..0, tripMinutes(RankedVenue(venue, listOf(0L, 0L))))
+    }
+
+    @Test
     fun compareVenuesShowsWinnerRoutesWithoutPlayback() = scenario { model, source ->
         addTwo(model)
         source.rankResult = SearchResult(listOf(ranked(1), ranked(2)), 3, true)
@@ -301,8 +309,7 @@ class MeetupViewModelTest {
     @Test
     fun friendColorsDifferFromTheWinnerInBothThemes() {
         assertEquals(6, replayColors.toSet().size)
-        assertFalse(Color(0xFF1251FE) in replayColors)
-        assertFalse(Color(0xFFA8BFFF) in replayColors)
+        for (winner in listOf(0xFF003DCC, 0xFF1052FF, 0xFFB8C4FF)) assertFalse(Color(winner) in replayColors)
     }
 
     @Test
@@ -601,6 +608,38 @@ class MeetupViewModelTest {
         val friends = assertIs<MeetupState.Friends>(model.state.value).friends
         assertEquals(listOf("Bayu", "Citra"), friends.map { it.name })
         assertEquals(listOf(TravelMode.MOTORBIKE, TravelMode.CAR), friends.map { it.origin.mode })
+    }
+
+    @Test
+    fun modeEditorResnapsWithTheNewModeAndKeepsNameAndStart() = scenario { model, source ->
+        model.selectArea(City.BANDUNG)
+        add(model, "Ana")
+        val before = assertIs<MeetupState.Friends>(model.state.value).friends.single()
+        model.editMode(0)
+        assertTrue(model.draft.modeOnly)
+        model.setMode(TravelMode.MOTORBIKE)
+        source.snapAvailable = false
+        model.addFriend()
+        advanceUntilIdle()
+        assertEquals(MeetupNotice.NO_ROAD, model.draft.notice)
+        assertTrue(model.draft.modeOnly)
+        source.snapAvailable = true
+        model.addFriend()
+        advanceUntilIdle()
+        val after = assertIs<MeetupState.Friends>(model.state.value).friends.single()
+        assertEquals(before.name to before.start, after.name to after.start)
+        assertEquals(TravelMode.MOTORBIKE, after.origin.mode)
+    }
+
+    @Test
+    fun backFromModeEditorLeavesTheFriendWithoutAsking() = scenario { model, _ ->
+        model.selectArea(City.BANDUNG)
+        add(model, "Ana")
+        val before = assertIs<MeetupState.Friends>(model.state.value).friends
+        model.editMode(0)
+        model.setMode(TravelMode.MOTORBIKE)
+        model.back()
+        assertEquals(before, assertIs<MeetupState.Friends>(model.state.value).friends)
     }
 
     @Test

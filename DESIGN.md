@@ -1,79 +1,134 @@
-# MeetPoint design direction
+# MeetPoint — Native Android Design System (`design.md`)
 
-The layout reference is the [Wannathis Taxi App UI Kit](https://taxi-kit.wannathis.one/preview),
-named in `docs/spec.md` §4. MeetPoint uses its map-and-panel structure. It does not copy the
-kit's taxi content (cars, prices, payment cards). The colors below were sampled from the kit's
-preview images on 2026-11-20.
+> Single source of truth for MeetPoint's native Android (Kotlin + Jetpack Compose) UI, tokens, Mapbox Standard basemap, and Empty & Error States.
 
-Design read: a mobile map utility for groups of friends in Bandung and Jabodetabek, in the
-kit's map-and-panel language. Dial: ENERGY 1 / RHYTHM 1 / MOTION 1.
+---
 
-- ENERGY 1: people open the app to settle a plan quickly, so the map and the times are the
-  product and the chrome stays quiet.
-- RHYTHM 1: every screen uses the same map-plus-panel frame on purpose, so a user learns one
-  layout and every screen keeps the map in the same place.
-- MOTION 1: only the platform's own state feedback (ripples, button states). Nothing loops.
+## Overview
 
-## Structure
+MeetPoint is a group meeting-point optimization app for native Android (Kotlin + Jetpack Compose) that helps friends find the fairest place to meet based on everyone's starting location, travel mode, and estimated travel time.
 
-- Every screen is a map with one white panel over it. The panel has 24dp top corners and is the
-  only surface with a large shadow, because it is the one layer that lifts above the map.
-- Home and Friends show a large map with the panel sized to its content. Add a Friend gives the
-  form most of the height. Compare Venues starts with a full-screen map and a short bar showing the
-  winner and the Show venues action.
-- Controls that sit on the map (the back button, the Friends area card) are white surfaces with
-  a small shadow, so they stay readable over any map tile.
-- The Results map puts the Visualize search button at the upper right, beside Back. It is a white
-  map control with one fixed size and label; preparing and failure messages appear in a separate
-  note below it, above attribution and the venue panel. There is no color legend: each friend's
-  name sits above their start dot in theme text with a halo.
-- On screens with a primary action, its full-width button is pinned to the bottom of the panel,
-  so it stays reachable while the panel content scrolls.
-- On Results, tap the bar or drag it upward to expand it. Tap Hide venues or drag the header down
-  to collapse it.
-- Venue cards stay a vertical list rather than the kit's sideways cards. A card holds one ETA per
-  friend (up to 6), which does not fit a narrow card, and the spec orders cards by the engine's
-  ranking from top to bottom.
+Its visual language evolves directly from the Wannathis Taxi App UI Kit: a bright, uncluttered cool-gray vector map paired with crisp white bottom sheets, electric royal blue primary actions, and restrained typographic hierarchy.
 
-## Color
+- **Design Style:** Modern Utility Minimalism with Material 3 accessibility discipline.
+- **Theme Polarity:** Light-first (matching the daytime map-first reference), with full dark-mode token support.
+- **Localization:** Designed for both English and Indonesian copy.
 
-| Role | Light | Dark | Reason |
-|---|---|---|---|
-| Primary (the accent) | `#1251FE` | `#A8BFFF` | The kit's blue marks primary and text actions, pins, focus, selection and progress. |
-| Text | `#404958` | `#E3E7EC` | The kit's slate heading color, softer than black on white. |
-| Secondary text | `#5F6B7A` | `#A9B2BE` | Passes 4.5:1 on both the surface and the card fill. |
-| Surface | `#FFFFFF` | `#121418` | The kit's white panels. |
-| Card fill | `#F7F8FA` | `#1E2228` | The kit's secondary container. |
-| Pin badge fill | `#E9EDF0` | `#2C323A` | The grey circle behind the pin on area, place and friend rows. |
-| Error | `#C62828` | `#FFB4AB` | Warnings and notices. |
+---
 
-Two core colors (blue and slate) plus neutrals and the error red. The kit has no dark theme. The
-app follows the system setting, and the dark scheme keeps the same roles. The map style follows
-it too: OpenFreeMap `positron` in light mode and `dark` in dark mode. The greyscale tiles keep the
-blue winner and the color-matched friend dots and routes visible.
+## Colors
 
-## Type
+```yaml
+colors:
+  route-purple: "#7B3FE4"
+  route-green: "#0E8A5D"
+  route-orange: "#D9531E"
+  route-ochre: "#9C6B00"
+  map-water: "#C8CFD6"
+  map-land: "#F2F4F7"
+  map-park: "#E6ECE8"
+  map-road: "#FFFFFF"
+  light:
+    primary: "#003DCC"
+    on-primary: "#FFFFFF"
+    primary-container: "#1052FF"
+    on-primary-container: "#E1E4FF"
+    secondary: "#4659A8"
+    on-secondary: "#FFFFFF"
+    secondary-container: "#96A9FE"
+    on-secondary-container: "#263B89"
+    error: "#BA1A1A"
+    on-error: "#FFFFFF"
+    error-container: "#FFDAD6"
+    on-error-container: "#93000A"
+    background: "#FBF8FF"
+    on-background: "#191B25"
+    surface: "#FBF8FF"
+    surface-container-lowest: "#FFFFFF"
+    surface-container-low: "#F3F2FF"
+    surface-container: "#EDEDFB"
+    surface-container-high: "#E7E7F5"
+    surface-container-highest: "#E1E1EF"
+    on-surface: "#191B25"
+    on-surface-variant: "#434656"
+    outline: "#737688"
+    outline-variant: "#C3C5D9"
+  dark:
+    primary: "#B8C4FF"
+    on-primary: "#002585"
+    primary-container: "#1052FF"
+    on-primary-container: "#E1E4FF"
+    error: "#FFB4AB"
+    on-error: "#690005"
+    error-container: "#93000A"
+    on-error-container: "#FFDAD6"
+    background: "#11131C"
+    on-background: "#E1E1EF"
+    surface: "#11131C"
+    surface-container-lowest: "#0C0E17"
+    surface-container-low: "#191B25"
+    surface-container: "#1D1F29"
+    surface-container-high: "#282934"
+    surface-container-highest: "#33343F"
+    on-surface: "#E1E1EF"
+    on-surface-variant: "#C3C5D9"
+    outline: "#8D90A2"
+    outline-variant: "#434656"
+```
 
-The system sans (Roboto). The kit uses a plain system sans, it renders English and Indonesian
-well at small sizes, and it costs no font download. The venue name leads the winner bar and each
-venue card. The street, when available, sits directly below it in secondary text.
+---
 
-## Shape and spacing
+## Typography
 
-- 24dp corners on the panel, 16dp on cards, fields and buttons, 8dp on small labels. Buttons are
-  not pills, so they read as buttons rather than tags.
-- 20dp side margins inside the panel, 12dp between items, 56dp-tall primary buttons and 48dp
-  minimum touch targets. When a landscape keyboard leaves little room, Save friend drops to 48dp
-  so the focused field stays whole above it.
+- **Headline:** `Red Hat Text` (Weights `500`, `600`, `700`)
+- **Body / Label:** `Radio Canada Big` (Weights `400`, `500`, `600`, `700`)
+- **Monospace:** `Source Code Pro` (Weight `500`)
 
-## Motif
+| Token | Font | Size | Weight | Line Height |
+| :--- | :--- | :--- | :--- | :--- |
+| `display-sm` | Red Hat Text | 28px | 700 | 34px |
+| `headline-lg` | Red Hat Text | 24px | 700 | 30px |
+| `headline-md` | Red Hat Text | 20px | 600 | 26px |
+| `title-lg` | Red Hat Text | 18px | 600 | 24px |
+| `title-md` | Radio Canada Big | 16px | 600 | 22px |
+| `body-lg` | Radio Canada Big | 15px | 400 | 22px |
+| `body-md` | Radio Canada Big | 14px | 400 | 20px |
+| `body-sm` | Radio Canada Big | 12px | 400 | 16px |
+| `label-lg` | Radio Canada Big | 15px | 600 | 20px |
+| `label-md` | Radio Canada Big | 13px | 500 | 18px |
+| `label-sm` | Radio Canada Big | 12px | 600 | 16px |
+| `mono-sm` | Source Code Pro | 12px | 500 | 16px |
 
-The blue pin with a soft halo marks "where someone starts" and "where everyone meets". It appears
-on the map (start and winner), in the launcher icon (a white pin on the kit blue), and as the
-grey pin badge on area and place rows.
+---
 
-## Icons
+## Spacing & Shapes
 
-Material icons (filled), drawn as vector drawables. They match Android's own controls and the
-kit's filled glyphs. Each one maps to an action or a place: back, search, current location,
-pin, remove and the dropdown arrow. Material icons are Apache 2.0.
+- **Spacing Scale:** `4px` (`xs`), `8px` (`sm`), `12px` (`md`), `16px` (`lg`), `20px` (`xl`), `24px` (`2xl`), `32px` (`3xl`).
+- **Corner Radii:** `4px` (`sm` attribution), `8px` (`DEFAULT` chips/segments), `12px` (`md` buttons, inputs, cards, error banners), `24px` (`xl` bottom-sheet top corners), `9999px` (`full` icon wells & circular map controls).
+
+---
+
+## Empty & Error States Specification
+
+Applies directly to the **Empty & Error States** screen:
+
+1. **Inline Network / Routing Error Banner:**
+   - Surface: `error-container` (`#FFDAD6`) with `1px` `error` (`#BA1A1A`) border and `12px` (`md`) radius.
+   - Foreground: `on-error-container` (`#93000A`) for both leading `error` icon, message (`body-sm`), and `Retry` action (`label-md`, `min-h-[36px]`).
+   - Semantics: `role="alert"` (`LiveRegionMode.Polite` in Jetpack Compose).
+2. **Empty Friends Container:**
+   - Surface: `surface-container-low` with `1px` `outline-variant` border and `12px` (`md`) radius—no decorative illustrations.
+   - Leading `40px` circular icon well (`surface-container-lowest` + `group_add` icon).
+   - Clear title (`No friends added yet`) + concise guidance (`Add at least 2 friends with their starting points and travel modes to compare venues.`).
+3. **Action Hierarchy (Empty State):**
+   - Primary CTA: `Add a friend` (`bg-light-primary-container`, `text-light-on-primary`, `min-h-[48px]`).
+   - Disabled Secondary/Dependent CTA: `Compare venues` (`bg-light-surface-container-high`, `text-light-on-surface-variant`, `min-h-[48px]`, >= 4.5:1 contrast).
+
+---
+
+## Native Android & Mapbox Standard Rules
+
+- **Safe Areas:** `WindowInsets.safeDrawing` on `Scaffold` + `navigationBarsPadding()` on bottom-sheet footers.
+- **Keyboard & Scroll:** `imePadding()` + `verticalScroll` on form sheets (`AddFriend`) and venue comparison lists (`CompareVenues`).
+- **Touch Targets:** Minimum `48.dp` (`min-h-[48px]`) on all buttons, list rows, and map controls.
+- **Mapbox Standard:** Minimal Light basemap with subtle 3D extruded buildings (`#E4E7EC` / `#D7DBE2`), `Mapbox · OpenStreetMap` attribution, and distinct route/pin/search-boundary layers.

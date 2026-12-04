@@ -1,0 +1,335 @@
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MeetPoint — Participant Management</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'route-purple': '#7B3FE4',
+        'route-green': '#0E8A5D',
+        'route-orange': '#D9531E',
+        'route-ochre': '#9C6B00',
+        'map-water': '#C8CFD6',
+        'map-land': '#F2F4F7',
+        'map-park': '#E6ECE8',
+        'map-road': '#FFFFFF',
+        'light-primary': '#003DCC',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1052FF',
+        'light-on-primary-container': '#E1E4FF',
+        'light-secondary': '#4659A8',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#96A9FE',
+        'light-on-secondary-container': '#263B89',
+        'light-tertiary': '#952500',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#BF3200',
+        'light-on-tertiary-container': '#FFDED6',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FBF8FF',
+        'light-on-background': '#191B25',
+        'light-surface': '#FBF8FF',
+        'light-surface-dim': '#D9D9E7',
+        'light-surface-bright': '#FBF8FF',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F3F2FF',
+        'light-surface-container': '#EDEDFB',
+        'light-surface-container-high': '#E7E7F5',
+        'light-surface-container-highest': '#E1E1EF',
+        'light-on-surface': '#191B25',
+        'light-surface-variant': '#E0E1F6',
+        'light-on-surface-variant': '#434656',
+        'light-outline': '#737688',
+        'light-outline-variant': '#C3C5D9',
+        'light-inverse-surface': '#2E303A',
+        'light-inverse-on-surface': '#F0EFFE',
+        'light-inverse-primary': '#B8C4FF',
+        'light-shadow': '#000000',
+        'light-scrim': '#000000',
+        'dark-primary': '#B8C4FF',
+        'dark-on-primary': '#002585',
+        'dark-primary-container': '#1052FF',
+        'dark-on-primary-container': '#E1E4FF',
+        'dark-secondary': '#B8C4FF',
+        'dark-on-secondary': '#112877',
+        'dark-secondary-container': '#2F4391',
+        'dark-on-secondary-container': '#A5B5FF',
+        'dark-tertiary': '#FFB5A0',
+        'dark-on-tertiary': '#601400',
+        'dark-tertiary-container': '#BF3200',
+        'dark-on-tertiary-container': '#FFDED6',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#11131C',
+        'dark-on-background': '#E1E1EF',
+        'dark-surface': '#11131C',
+        'dark-surface-dim': '#11131C',
+        'dark-surface-bright': '#373943',
+        'dark-surface-container-lowest': '#0C0E17',
+        'dark-surface-container-low': '#191B25',
+        'dark-surface-container': '#1D1F29',
+        'dark-surface-container-high': '#282934',
+        'dark-surface-container-highest': '#33343F',
+        'dark-on-surface': '#E1E1EF',
+        'dark-surface-variant': '#434656',
+        'dark-on-surface-variant': '#C3C5D9',
+        'dark-outline': '#8D90A2',
+        'dark-outline-variant': '#434656',
+        'dark-inverse-surface': '#E1E1EF',
+        'dark-inverse-on-surface': '#2E303A',
+        'dark-inverse-primary': '#004AF1',
+        'dark-shadow': '#000000',
+        'dark-scrim': '#000000',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '24px',
+        'full': '9999px',
+      },
+      spacing: {
+        'xs': '4px',
+        'sm': '8px',
+        'md': '12px',
+        'lg': '16px',
+        'xl': '20px',
+        '2xl': '24px',
+        '3xl': '32px',
+      },
+      fontFamily: {
+        'display': ['"Red Hat Text"', 'sans-serif'],
+        'headline': ['"Red Hat Text"', 'sans-serif'],
+        'title': ['"Radio Canada Big"', 'sans-serif'],
+        'body': ['"Radio Canada Big"', 'sans-serif'],
+        'label': ['"Radio Canada Big"', 'sans-serif'],
+        'mono': ['"Source Code Pro"', 'monospace'],
+      },
+      fontSize: {
+        'display-sm': ['28px', { lineHeight: '34px', letterSpacing: '-0.4px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '30px', letterSpacing: '-0.3px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '26px', letterSpacing: '-0.2px', fontWeight: '600' }],
+        'title-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['15px', { lineHeight: '22px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.1px', fontWeight: '400' }],
+        'label-lg': ['15px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '600' }],
+        'label-md': ['13px', { lineHeight: '18px', letterSpacing: '0.1px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '600' }],
+        'mono-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'sheet-expand': '250ms',
+        'sheet-collapse': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'sheet-expand': '0ms',
+        'sheet-collapse': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'sheet-expand': 'cubic-bezier(0.2, 0, 0, 1)',
+        'sheet-collapse': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Text:wght@500;600;700&amp;family=Radio+Canada+Big:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>.material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons { display: inline-block; width: 1em; height: 1em; line-height: 1 !important; box-sizing: content-box; overflow: hidden; white-space: nowrap; direction: ltr; vertical-align: middle; }</style>
+</head>
+<body class="bg-map-land text-light-on-surface font-body antialiased">
+  <div class="min-h-[884px] w-full max-w-[390px] mx-auto relative flex flex-col justify-between overflow-hidden bg-map-land" data-stitch-vh="min-h-[884px]===min-h-screen">
+
+    <!-- Full-Bleed Bandung Map Layer -->
+    <div class="absolute inset-0 z-0 pointer-events-none" aria-hidden="true">
+      <svg viewBox="0 0 390 884" fill="none" xmlns="http://www.w3.org/2000/svg" class="w-full h-full object-cover">
+        <rect width="390" height="884" class="fill-map-land"></rect>
+        <!-- Parks & Green Areas -->
+        <path d="M220 170 C248 160 278 184 268 214 C252 232 215 215 220 170 Z" class="fill-map-park"></path>
+        <path d="M95 290 C118 282 142 300 132 325 C115 338 88 320 95 290 Z" class="fill-map-park"></path>
+        <!-- Bandung Road Grid -->
+        <path d="M-10 215 L125 228 L235 235 L395 210" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"></path>
+        <path d="M165 95 L182 210 L195 340 L212 455" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round"></path>
+        <path d="M40 318 L155 295 L265 285 L385 312" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round"></path>
+        <path d="M105 140 L125 228 L155 295 L145 410" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"></path>
+        <path d="M250 120 L235 235 L265 285 L295 410" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"></path>
+        <!-- Secondary Streets -->
+        <path d="M60 250 H320 M80 272 H300 M140 185 V365 M215 175 V365" stroke="#FFFFFF" stroke-width="1.5"></path>
+        <!-- Mapbox Standard Subtle 3D Buildings -->
+        <g fill="#E4E7EC" stroke="#D7DBE2" stroke-width="0.75">
+          <path d="M128 232 L144 232 L144 244 L128 244 Z"></path>
+          <path d="M144 232 L148 236 L148 248 L144 244 Z" fill="#D7DBE2"></path>
+          <path d="M168 205 L186 205 L186 218 L168 218 Z"></path>
+          <path d="M224 238 L244 238 L244 252 L224 252 Z"></path>
+          <path d="M244 238 L248 242 L248 256 L244 252 Z" fill="#D7DBE2"></path>
+          <path d="M196 276 L216 276 L216 292 L196 292 Z"></path>
+          <path d="M142 296 L160 296 L160 310 L142 310 Z"></path>
+        </g>
+
+        <!-- District Labels -->
+        <text x="148" y="218" fill="#737688" font-family="Radio Canada Big, sans-serif" font-size="10" font-weight="500">CIPEDES</text>
+        <text x="228" y="218" fill="#737688" font-family="Radio Canada Big, sans-serif" font-size="10" font-weight="500">SEKELOA</text>
+        <text x="165" y="348" fill="#191B25" font-family="Radio Canada Big, sans-serif" font-size="14" font-weight="600">Bandung</text>
+
+        <!-- Participant Pins -->
+        <!-- Teguh (Purple) -->
+        <circle cx="218" cy="182" r="8" fill="#7B3FE4" stroke="#FFFFFF" stroke-width="2.5"></circle>
+        <text x="200" y="168" fill="#191B25" font-family="Radio Canada Big, sans-serif" font-size="11" font-weight="600">Teguh</text>
+
+        <!-- Faiq (Green) -->
+        <circle cx="198" cy="252" r="8" fill="#0E8A5D" stroke="#FFFFFF" stroke-width="2.5"></circle>
+        <text x="186" y="238" fill="#191B25" font-family="Radio Canada Big, sans-serif" font-size="11" font-weight="600">Faiq</text>
+
+        <!-- Bobi (Orange) -->
+        <circle cx="152" cy="268" r="8" fill="#D9531E" stroke="#FFFFFF" stroke-width="2.5"></circle>
+        <text x="138" y="254" fill="#191B25" font-family="Radio Canada Big, sans-serif" font-size="11" font-weight="600">Bobi</text>
+
+        <!-- Keenan (Ochre) -->
+        <circle cx="178" cy="296" r="8" fill="#9C6B00" stroke="#FFFFFF" stroke-width="2.5"></circle>
+        <text x="158" y="282" fill="#191B25" font-family="Radio Canada Big, sans-serif" font-size="11" font-weight="600">Keenan</text>
+      </svg>
+    </div>
+
+    <!-- Top Chrome: Android Status Bar + Area Card -->
+    <header class="relative z-10 flex flex-col gap-sm px-lg pt-md">
+      <div class="flex items-center justify-between px-xs text-light-on-surface">
+        <span class="font-body text-label-md tabular-nums" data-design-text-token="label-md">8:23</span>
+        <div class="flex items-center gap-xs">
+          <span class="font-body text-label-sm" data-design-text-token="label-sm">5G</span>
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">signal_cellular_alt</span>
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">battery_full</span>
+        </div>
+      </div>
+
+      <!-- COMPONENT: card-action -->
+      <article data-component-id="card-action" data-component-type="card" data-component-variant="action" class="w-full flex items-center justify-between gap-md px-lg py-md rounded-md bg-light-surface-container-lowest border border-light-outline-variant">
+        <div class="flex items-center gap-sm">
+          <span class="material-symbols-outlined text-[20px] text-light-primary-container" style="font-variation-settings: &#39;FILL&#39; 1;" aria-hidden="true">location_on</span>
+          <h2 class="font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Bandung</h2>
+        </div>
+        <button type="button" class="font-body text-label-lg text-light-primary hover:underline min-h-[36px] px-xs">
+          <span data-design-text-token="label-lg">Change area</span>
+        </button>
+      </article>
+    </header>
+
+    <!-- Bottom Sheet -->
+    <div class="relative z-10 flex flex-col gap-sm mt-auto">
+      <div class="flex items-end justify-between px-lg">
+        <span class="px-sm py-xs rounded-sm bg-light-surface-container-lowest border border-light-outline-variant font-body text-body-sm text-light-on-surface-variant" data-design-text-token="body-sm">
+          Mapbox · OpenStreetMap
+        </span>
+        <button data-component-id="button-icon-recenter" data-component-type="button" data-component-variant="icon" type="button" aria-label="Center map on participants" class="inline-flex items-center justify-center w-[48px] h-[48px] rounded-full bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-low transition-colors duration-state-change">
+          <span class="material-symbols-outlined text-[22px]" aria-hidden="true">my_location</span>
+        </button>
+      </div>
+
+      <main class="bg-light-surface-container-lowest rounded-t-xl border-t border-light-outline-variant px-2xl pt-md pb-lg flex flex-col gap-lg">
+        <div class="w-[36px] h-[4px] rounded-full bg-light-outline-variant mx-auto" aria-hidden="true"></div>
+
+        <div class="flex items-baseline justify-between">
+          <h1 class="font-headline text-headline-lg text-light-on-surface" data-design-text-token="headline-lg">Friends</h1>
+          <span class="font-body text-label-md text-light-on-surface-variant tabular-nums" data-design-text-token="label-md">4 added</span>
+        </div>
+
+        <!-- Participant List -->
+        <!-- COMPONENT: list-trailing-action -->
+        <ul data-component-id="list-trailing-action" data-component-type="list" data-component-variant="with-trailing-action" class="divide-y divide-light-outline-variant">
+          <li class="min-h-[60px] py-sm flex items-center justify-between gap-md">
+            <div class="flex items-center gap-md">
+              <span class="w-[40px] h-[40px] rounded-full bg-light-surface-container flex items-center justify-center shrink-0" aria-hidden="true">
+                <span class="w-[8px] h-[8px] rounded-full bg-route-ochre"></span>
+              </span>
+              <div class="flex flex-col">
+                <span class="font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Keenan</span>
+                <span class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Motorbike</span>
+              </div>
+            </div>
+            <button type="button" aria-label="Remove Keenan" class="w-[48px] h-[48px] flex items-center justify-center rounded-full text-light-on-surface-variant hover:bg-light-surface-container-low">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+            </button>
+          </li>
+          <li class="min-h-[60px] py-sm flex items-center justify-between gap-md">
+            <div class="flex items-center gap-md">
+              <span class="w-[40px] h-[40px] rounded-full bg-light-surface-container flex items-center justify-center shrink-0" aria-hidden="true">
+                <span class="w-[8px] h-[8px] rounded-full bg-route-orange"></span>
+              </span>
+              <div class="flex flex-col">
+                <span class="font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Bobi</span>
+                <span class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Motorbike</span>
+              </div>
+            </div>
+            <button type="button" aria-label="Remove Bobi" class="w-[48px] h-[48px] flex items-center justify-center rounded-full text-light-on-surface-variant hover:bg-light-surface-container-low">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+            </button>
+          </li>
+          <li class="min-h-[60px] py-sm flex items-center justify-between gap-md">
+            <div class="flex items-center gap-md">
+              <span class="w-[40px] h-[40px] rounded-full bg-light-surface-container flex items-center justify-center shrink-0" aria-hidden="true">
+                <span class="w-[8px] h-[8px] rounded-full bg-route-purple"></span>
+              </span>
+              <div class="flex flex-col">
+                <span class="font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Teguh</span>
+                <span class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Motorbike</span>
+              </div>
+            </div>
+            <button type="button" aria-label="Remove Teguh" class="w-[48px] h-[48px] flex items-center justify-center rounded-full text-light-on-surface-variant hover:bg-light-surface-container-low">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+            </button>
+          </li>
+          <li class="min-h-[60px] py-sm flex items-center justify-between gap-md">
+            <div class="flex items-center gap-md">
+              <span class="w-[40px] h-[40px] rounded-full bg-light-surface-container flex items-center justify-center shrink-0" aria-hidden="true">
+                <span class="w-[8px] h-[8px] rounded-full bg-route-green"></span>
+              </span>
+              <div class="flex flex-col">
+                <span class="font-body text-title-md text-light-on-surface" data-design-text-token="title-md">Faiq</span>
+                <span class="font-body text-body-md text-light-on-surface-variant" data-design-text-token="body-md">Car</span>
+              </div>
+            </div>
+            <button type="button" aria-label="Remove Faiq" class="w-[48px] h-[48px] flex items-center justify-center rounded-full text-light-on-surface-variant hover:bg-light-surface-container-low">
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">close</span>
+            </button>
+          </li>
+        </ul>
+
+        <!-- Action Stack -->
+        <div class="flex flex-col gap-sm">
+          <!-- COMPONENT: button-secondary -->
+          <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="w-full inline-flex items-center justify-center min-h-[48px] px-xl py-md rounded-md bg-light-surface-container-lowest text-light-on-surface border border-light-outline-variant hover:bg-light-surface-container-low transition-colors duration-state-change">
+            <span class="font-body text-label-lg" data-design-text-token="label-lg">Add a friend</span>
+          </button>
+
+          <!-- COMPONENT: button-primary -->
+          <button data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="w-full inline-flex items-center justify-center min-h-[48px] px-xl py-md rounded-md bg-light-primary-container text-light-on-primary hover:bg-light-primary transition-colors duration-state-change">
+            <span class="font-body text-label-lg" data-design-text-token="label-lg">Compare venues</span>
+          </button>
+        </div>
+
+        <div class="pt-xs flex justify-center" aria-hidden="true">
+          <div class="w-[108px] h-[4px] rounded-full bg-light-on-surface opacity-20"></div>
+        </div>
+      </main>
+    </div>
+
+  </div>
+
+
+</body></html>

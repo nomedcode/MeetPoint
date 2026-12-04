@@ -7,7 +7,7 @@ activity-compose = "1.12.4"
 androidx-core = "1.16.0"
 androidx-lifecycle = "2.9.4"
 coroutines = "1.10.2"
-maplibre = "13.7.1"
+mapbox = "11.36.0"
 androidx-test-runner = "1.7.0"
 androidx-test-junit = "1.3.0"
 junit-jupiter = "5.13.4"
@@ -32,7 +32,7 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 kotlin-test-junit5 = { module = "org.jetbrains.kotlin:kotlin-test-junit5", version.ref = "kotlin" }
 kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
-maplibre-sdk = { module = "org.maplibre.gl:android-sdk", version.ref = "maplibre" }
+mapbox-sdk = { module = "com.mapbox.maps:android-ndk27", version.ref = "mapbox" }
 osmpbf = { module = "org.openstreetmap.pbf:osmpbf", version.ref = "osmpbf" }
 
 [plugins]

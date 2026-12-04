@@ -4,20 +4,41 @@
     <string name="city_bandung" translatable="false">Bandung</string>
     <string name="city_jabodetabek" translatable="false">Jabodetabek</string>
     <string name="choose_area">Choose a meetup area</string>
+    <string name="choose_area_description">Select your city or metro region to set participant starting points.</string>
+    <string name="area_bandung_detail">Bandung Raya &amp; Cimahi</string>
+    <string name="area_jabodetabek_detail">Jakarta, Bogor, Depok, Tangerang, Bekasi</string>
+    <string name="continue_in_area">Continue in %1$s</string>
+    <string name="select_area">Select an area</string>
+    <string name="recenter_region">Center map on region</string>
+    <string name="recenter_area">Center map on area</string>
     <string name="friends_title">Friends</string>
+    <plurals name="friends_added">
+        <item quantity="one">%d added</item>
+        <item quantity="other">%d added</item>
+    </plurals>
     <string name="friends_empty">Add at least two friends to compare venues.</string>
+    <string name="no_friends_added">No friends added yet</string>
+    <string name="empty_friends_guidance">Add at least two friends with their starting points and travel modes to compare venues.</string>
     <string name="add_friend">Add a friend</string>
     <string name="remove_friend">Remove %1$s</string>
     <string name="friend_name">Friend’s name</string>
+    <string name="friend_name_hint">Enter friend’s name</string>
     <string name="search_places">Search places</string>
-    <string name="search">Search</string>
-    <string name="current_location">Use current location</string>
-    <string name="map_pick_hint">Tap the map to set a starting point.</string>
+    <string name="search_hint">Search street or landmark</string>
+    <string name="current_location">Current location</string>
+    <string name="tap_map_to_adjust">Tap map to adjust</string>
     <string name="pick_start">Starting point</string>
+    <string name="start_not_set">Search, tap the map or use your location</string>
+    <string name="start_not_set_map_unavailable">Search or use your location</string>
     <string name="coordinates">%1$.5f / %2$.5f</string>
     <string name="travel_mode">Travel mode</string>
+    <string name="travel_mode_description">Choose how %1$s travels from %2$s. This updates route speed and fairness.</string>
+    <string name="change_travel_mode">Change travel mode for %1$s</string>
+    <string name="update_travel_mode">Update travel mode</string>
     <string name="mode_car">Car</string>
+    <string name="mode_car_detail">Car-legal roads and speeds</string>
     <string name="mode_motorbike">Motorbike</string>
+    <string name="mode_motorbike_detail">Motorbike-legal roads and speeds</string>
     <string name="save_friend">Save friend</string>
     <string name="change_area">Change area</string>
     <string name="back">Back</string>
@@ -30,9 +51,11 @@
     <string name="hide_venues">Hide venues</string>
     <string name="visualize_search">Visualize search</string>
     <string name="preparing_replay">Preparing search replay</string>
-    <string name="replay_failed">Could not prepare replay. Tap Visualize search to try again.</string>
+    <string name="replay_playing">Replaying search</string>
+    <string name="replay_failed">Replay failed. Try again.</string>
     <string name="venue_category">Venue category</string>
     <string name="all_categories">All categories</string>
+    <string name="show_all_categories">Show all categories</string>
     <string name="category_mall">Mall</string>
     <string name="category_cafe">Café</string>
     <string name="category_restaurant">Restaurant</string>
@@ -40,7 +63,11 @@
     <string name="category_food_court">Food court</string>
     <string name="category_bar">Bar</string>
     <string name="category_pub">Pub</string>
-    <string name="friend_estimated_trip">%1$s: %2$d min estimated</string>
+    <string name="friend_estimated_trip">%1$s: %2$d min</string>
+    <string name="best_match">Best match</string>
+    <string name="trip_minutes_range">%1$d–%2$d min</string>
+    <string name="fairest_midpoint_summary">Fairest midpoint · est. %1$s</string>
+    <string name="alternative_venue_summary">Alternative · est. %1$s</string>
     <string name="long_trip_warning">At least one trip is estimated to take over two hours.</string>
     <string name="directions">Directions</string>
     <string name="directions_unavailable">Directions could not be opened.</string>
@@ -48,12 +75,19 @@
     <string name="map_loading">Loading map</string>
     <string name="map_description">Meetup map</string>
     <string name="friends_limit">Friend limit reached: %1$d.</string>
-    <string name="map_attribution" translatable="false">OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors</string>
+    <string name="map_attribution" translatable="false">© OpenStreetMap contributors</string>
     <string name="lookup_in_progress">Finding places</string>
     <string name="locating">Getting your location</string>
     <string name="saving_friend">Finding a nearby road</string>
     <string name="ranking_venues">Comparing venues</string>
+    <string name="finding_fairest_venue">Finding the fairest venue</string>
+    <plurals name="balancing_travel_times">
+        <item quantity="one">Balancing travel times across %1$d friend in %2$s.</item>
+        <item quantity="other">Balancing travel times across %1$d friends in %2$s.</item>
+    </plurals>
+    <string name="cancel_search">Cancel search</string>
     <string name="location_denied">Location permission was denied. Search for a place or tap the map.</string>
+    <string name="location_denied_map_unavailable">Location permission was denied. Search for a starting point.</string>
     <string name="location_unavailable">Current location is unavailable. Search for a place or tap the map.</string>
     <string name="outside_area">Choose a starting point inside %1$s.</string>
     <string name="geocoder_unavailable">Online address search is unavailable. Try a local place name or tap the map.</string>
